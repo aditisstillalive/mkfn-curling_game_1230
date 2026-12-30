@@ -5,8 +5,8 @@
 // file to /output and writes /output/dossier.json, the summary the judge reads, with the vendored
 // make.fun library. A curling game played with keyboard and mouse: the player aims the delivery,
 // sets weight and turn, and sweeps while the stone runs; every delivered stone wears a track into
-// the pebble (pebble memory) that later stones curl into. 16 ends, 8 stones per end (128 stones),
-// hammer/last-stone advantage, take-outs and draws, and an AI opponent.
+// the pebble (pebble memory) that later stones curl into. 16 ends, 8 stones per team per end
+// (256 stones), hammer/last-stone advantage, take-outs and draws, and an AI opponent.
 //
 // Serve the static game/ folder with any local HTTP server (for example `python3 -m http.server`)
 // and open game/index.html; ?shot=play|sweep|end|plan stages a scene for screenshots.

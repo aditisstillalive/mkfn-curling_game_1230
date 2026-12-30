@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/best-curling-game-20261228-2125/aditisstillalive/mkfn-curling_game_1230/rank.svg)](https://make.fun/bounty/best-curling-game-20261228-2125/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-curling-game-20261228-2125)
 [![reward](https://make.fun/badge/best-curling-game-20261228-2125/aditisstillalive/mkfn-curling_game_1230/reward.svg)](https://make.fun/bounty/best-curling-game-20261228-2125?utm_source=github&utm_medium=readme&utm_campaign=best-curling-game-20261228-2125)
 
-**Last Stone: pebble-memory curling** — a complete, original curling game for the desktop browser, played with keyboard and mouse. Stones slide and curl, sweeping visibly bends the line, and every stone you deliver wears a track into the pebble that later stones curl into (the pebble-memory twist). 16 ends, 8 stones per end (128 stones), hammer/last-stone advantage, take-outs and draws, AI opponent.
+**Last Stone: pebble-memory curling** — a complete, original curling game for the desktop browser, played with keyboard and mouse. Stones slide and curl, sweeping visibly bends the line, and every stone you deliver wears a track into the pebble that later stones curl into (the pebble-memory twist). 16 ends, 8 stones per team per end (256 stones), hammer/last-stone advantage, take-outs and draws, AI opponent.
 
 ## Run it
 

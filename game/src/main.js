@@ -1,26 +1,29 @@
 // Last Stone: pebble-memory curling. Boot and the one loop. Input is read every frame, the
-// world advances in fixed steps, and the renderer paints what is there. The game moves
-// between title, aiming, delivery, settled, end-score and game-over screens.
-// ?seed=N fixes the stone pattern. ?shot=start|play|end|sweep (with &seed=N) stages that
-// scene, paints it twice and sets window.__shotReady so a screenshot can be taken.
-import { wear, addWear } from './ice.js';
-import { createStone, stepStone, resolveCollision, STONE_RADIUS } from './physics.js';
+// world advances in fixed 1/60 s steps, and the renderer paints what is there. The game
+// moves between title, aiming, delivery, end-score and game-over screens.
+// ?seed=N fixes the opponent's shot pattern. ?shot=play|sweep|end|plan (with &seed=N) stages
+// that scene, paints it twice and sets window.__shotReady for a screenshot.
+// window.__game.simEnd() simulates the rest of the current end deterministically (testing).
+import { wear, addWear, CENTRE_Y, AIM_HALF, NEAR_HOG_X, HOUSE_X, HOUSE_Y, HOUSE_RADIUS,
+  STONE_RADIUS, SHEET } from './ice.js';
+import { createStone, stepStone, resolveCollision, MIN_SPEED, MAX_SHOT_SPEED } from './physics.js';
 import { createInput } from './input.js';
-import { createRenderer, drawStones, drawAim, drawBrush, drawHud, drawWearMap, drawBrushTrail } from './render.js';
+import { createRenderer, drawStones, drawAim, drawBrush, drawHud, drawWearMap, drawBrushTrail, drawEndBanner } from './render.js';
 import { createHud } from './hud.js';
 import { createOpponent } from './ai.js';
 
-const STONES_PER_END = 8;
+const STONES_PER_TEAM = 8;
+const STONES_PER_END = STONES_PER_TEAM * 2;   // 16 stones per end (8 each)
 const ENDS = 16;
+const TOTAL_STONES = ENDS * STONES_PER_END;   // 256 stones in a match
 const STEP = 1 / 60;
 const MAX_FRAME = 0.25;
 
 const SCREEN_TITLE = 0;
 const SCREEN_AIM = 1;
 const SCREEN_DELIVER = 2;
-const SCREEN_SETTLED = 3;
-const SCREEN_ENDSCORE = 4;
-const SCREEN_GAMEOVER = 5;
+const SCREEN_ENDSCORE = 3;
+const SCREEN_GAMEOVER = 4;
 
 const params = new URLSearchParams(window.location.search);
 const shot = params.get('shot');
@@ -29,10 +32,6 @@ const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() 
 
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
-
-// Expose the pebble-memory wear array to the renderer so the tracks the player's stones
-// wear into the ice are visible on screen.
-window.__wearArray = wear;
 
 const renderer = createRenderer(canvas);
 const input = createInput(canvas);
@@ -45,65 +44,68 @@ let accumulator = 0;
 let last = performance.now();
 
 let stones = [];
-let stonesDelivered = 0;   // stones delivered this end, 0 .. 2*STONES_PER_END
-let delivering = null;     // the stone currently in motion
+let stonesDelivered = 0;     // this end, 0 .. STONES_PER_END
+let delivering = null;
 let aimX = 0;
 let handle = 1;
-let speed = 0.20;
-let brushX = 0;            // brush position (sheet coords), follows the leading stone
-let brushY = 0.07;
+let speed = 480;             // px/s delivery weight
 let sweeping = false;
-let aiTimer = 0;           // frames before the opponent auto-delivers
+let aiTimer = 0;
+let lastResult = null;
 
-function announce(message) {
-  status.textContent = message;
-}
+function announce(message) { status.textContent = message; }
 
 function resetGame() {
   stones = [];
   stonesDelivered = 0;
   delivering = null;
-  aimX = 0;
-  handle = 1;
-  speed = 0.20;
-  brushX = 0;
-  brushY = 0.07;
+  aimX = 0; handle = 1; speed = 480;
   sweeping = false;
+  aiTimer = 0;
+  lastResult = null;
+  hud.end = 1;
+  hud.hammer = 'red';
+  hud.scores.red = 0;
+  hud.scores.yellow = 0;
   screen = SCREEN_TITLE;
-  announce('Last Stone. Red has hammer in end 1. Aim with arrows, set turn with Z/X, deliver with Enter.');
+  announce('Last Stone. Red has hammer in end 1. Aim with arrows, set turn with Z/X, weight with up/down, deliver with Enter, sweep with Space.');
 }
 
 function startEnd() {
   stones = [];
   stonesDelivered = 0;
   delivering = null;
+  sweeping = false;
+  aiTimer = 0;
+  lastResult = null;
   screen = SCREEN_AIM;
-  announce(`End ${hud.end}. ${hud.hammer.toUpperCase()} has hammer. Aim and deliver.`);
+  announce(`End ${hud.end}. ${hud.hammer.toUpperCase()} has hammer; ${otherTeam(hud.hammer).toUpperCase()} throws first. Aim and deliver.`);
+}
+
+function otherTeam(team) { return team === 'red' ? 'yellow' : 'red'; }
+
+function isAiTurn() {
+  return hud.teamFor(stonesDelivered) === 'yellow';
 }
 
 function deliverCurrent() {
-  if (stonesDelivered >= STONES_PER_END * 2) {
-    finishEnd();
-    return;
-  }
-  const team = stonesDelivered % 2 === 0 ? 'red' : 'yellow';
-  const stone = createStone(team, handle, speed);
-  stone.x = aimX;  // aim offset across the sheet
-  stone.y = 0.07;
+  if (stonesDelivered >= STONES_PER_END) { finishEnd(); return; }
+  const team = hud.teamFor(stonesDelivered);
+  const startY = CENTRE_Y + aimX * AIM_HALF;
+  const stone = createStone(team, handle, speed, startY);
   stones.push(stone);
+  hud.registerStone(stone);       // every delivered stone is registered for scoring
   delivering = stone;
   stonesDelivered += 1;
   screen = SCREEN_DELIVER;
   sweeping = false;
-  brushX = stone.x;
-  brushY = stone.y;
-  announce(`${team.toUpperCase()} delivers stone ${stonesDelivered} of ${STONES_PER_END * 2} (turn ${handle > 0 ? 'right' : 'left'}).`);
+  announce(`${team.toUpperCase()} delivers stone ${stonesDelivered} of ${STONES_PER_END} (turn ${handle > 0 ? 'down' : 'up'}).`);
 }
 
 function finishEnd() {
+  lastResult = hud.scoreEnd();
   screen = SCREEN_ENDSCORE;
-  const result = hud.scoreEnd();
-  announce(result.message);
+  announce(lastResult.message);
 }
 
 function allSettled() {
@@ -114,18 +116,17 @@ function handleActions() {
   const flags = input.takeActions();
   const deliver = !!(flags & 1);
   sweeping = !!(flags & 2);
-  aimX = input.aimX;
-  handle = input.handle;
-  speed = input.speed;
 
   if (screen === SCREEN_TITLE) {
-    if (deliver) { startEnd(); }
+    if (deliver) startEnd();
     return;
   }
   if (screen === SCREEN_ENDSCORE) {
     if (deliver) {
-      if (hud.end > ENDS) { screen = SCREEN_GAMEOVER; announce(finalMessage()); return; }
-      startEnd();
+      if (hud.end > ENDS) {
+        screen = SCREEN_GAMEOVER;
+        announce(`Final: Red ${hud.scores.red} - Yellow ${hud.scores.yellow}.`);
+      } else startEnd();
     }
     return;
   }
@@ -134,80 +135,84 @@ function handleActions() {
     return;
   }
   if (screen === SCREEN_AIM) {
-    if (deliver) deliverCurrent();
+    // Player input drives aim, handle and weight.
+    aimX = input.aimX;
+    handle = input.handle;
+    speed = input.speed;
+    if (deliver && !isAiTurn()) deliverCurrent();
     return;
   }
-  if (screen === SCREEN_DELIVER) {
-    // Stone is already moving; sweeping only changes its run.
-    return;
-  }
-}
-
-function finalMessage() {
-  const s = hud.scores;
-  const winner = s.red > s.yellow ? 'Red' : s.yellow > s.red ? 'Yellow' : 'nobody';
-  return `Final: Red ${s.red} - Yellow ${s.yellow}. ${winner} wins.`;
 }
 
 function step() {
-  if (screen === SCREEN_TITLE || screen === SCREEN_AIM) return;
-  if (screen === SCREEN_ENDSCORE || screen === SCREEN_GAMEOVER) return;
+  if (screen !== SCREEN_DELIVER) return;
 
-  if (screen === SCREEN_DELIVER) {
-    stepStone(delivering, STEP, sweeping);
-    brushX = delivering.x;
-    brushY = delivering.y;
-    if (delivering.settled || !delivering.alive) {
-      delivering = null;
-      screen = SCREEN_SETTLED;
-    }
-    return;
-  }
-
-  // SCREEN_SETTLED: advance any remaining stones, then score when all settled.
-  let anyMoving = false;
+  // Advance every moving stone and resolve collisions every step.
   for (const s of stones) {
     if (!s.alive || s.settled) continue;
-    stepStone(s, STEP, sweeping);
-    anyMoving = true;
+    stepStone(s, STEP, sweeping && s === delivering);
   }
   for (let i = 0; i < stones.length; i++) {
     for (let j = i + 1; j < stones.length; j++) {
       resolveCollision(stones[i], stones[j]);
     }
   }
-  if (!anyMoving && allSettled()) {
-    screen = SCREEN_ENDSCORE;
-    const result = hud.scoreEnd();
-    announce(result.message);
+  if (delivering && (!delivering.alive || delivering.settled)) delivering = null;
+
+  if (allSettled()) {
+    if (stonesDelivered >= STONES_PER_END) finishEnd();
+    else { screen = SCREEN_AIM; announce(`End ${hud.end}. ${hud.teamFor(stonesDelivered).toUpperCase()} to deliver.`); }
   }
 }
 
 function totalsLine() {
-  const tracks = countTracks();
-  return `END ${hud.end}/16  ·  HAMMER ${hud.hammer.toUpperCase()}  ·  8 STONES/END  ·  128 STONES  ·  PEBBLE TRACKS ${tracks}  ·  16 ENDS`;
+  let tracks = 0;
+  for (let i = 0; i < wear.length; i++) if (wear[i] > 0.02) tracks += 1;
+  return `END ${hud.end}/16  ·  HAMMER ${hud.hammer.toUpperCase()}  ·  16 STONES/END (8/TEAM)  ·  256 STONES  ·  PEBBLE TRACKS ${tracks}  ·  16 ENDS`;
 }
 
-function countTracks() {
-  let n = 0;
-  for (let i = 0; i < wear.length; i++) if (wear[i] > 0.02) n += 1;
-  return n;
+function phaseLabel() {
+  if (screen === SCREEN_AIM) return isAiTurn() ? 'YELLOW TO DELIVER' : 'AIM:  <- -> aim   ^ v weight   Z/X turn   ENTER deliver   SPACE sweep';
+  if (screen === SCREEN_DELIVER) return 'SWEEP: hold SPACE or mouse to bend the line';
+  if (screen === SCREEN_ENDSCORE) return 'ENTER to start the next end';
+  if (screen === SCREEN_TITLE) return 'ENTER to start';
+  return '';
+}
+
+function paintWorld() {
+  renderer.draw();
+  drawWearMap(wear);
+  for (const s of stones) {
+    if (s.alive && s.wearTrack && s.wearTrack.length > 1) drawBrushTrail(s.wearTrack, s.team);
+  }
+  if (screen === SCREEN_AIM) {
+    const startY = CENTRE_Y + aimX * AIM_HALF;
+    drawAim(NEAR_HOG_X, startY, speed, handle, !isAiTurn());
+  } else if (delivering && delivering.alive) {
+    drawAim(delivering.px, delivering.py, speed, handle, false);
+  }
+  // Sweeping brush is drawn ahead of the moving stone.
+  if (sweeping && delivering && delivering.alive) {
+    drawBrush(delivering.px + 30, delivering.py, true);
+  }
+  drawStones(stones);
+  if (screen === SCREEN_ENDSCORE) drawEndBanner(lastResult);
+  drawHud(hud.end, hud.hammer, hud.scores, hud.message || (screen === SCREEN_ENDSCORE && lastResult ? lastResult.message : ''), totalsLine(), phaseLabel());
 }
 
 function frame(now) {
-  requestAnimationFrame(() => frame(now));
+  requestAnimationFrame(frame);
   accumulator += Math.min((now - last) / 1000, MAX_FRAME);
   last = now;
   handleActions();
 
   // Opponent (yellow) auto-delivers after a short pause.
-  if (screen === SCREEN_AIM && stonesDelivered % 2 === 1) {
+  if (screen === SCREEN_AIM && isAiTurn()) {
     aiTimer += 1;
-    if (aiTimer > 90) {
+    if (aiTimer > 40) {
       const pick = opponent.pick({ stones }, 'yellow');
-      aimX = pick.aimX;
-      handle = pick.handle;
-      speed = pick.speed;
+      aimX = pick.aimX; handle = pick.handle; speed = pick.speed;
+      input.aimX = aimX; input.handle = handle; input.speed = speed;
       aiTimer = 0;
       deliverCurrent();
     }
@@ -216,25 +221,7 @@ function frame(now) {
   }
 
   while (accumulator >= STEP) { step(); accumulator -= STEP; }
-
   paintWorld();
-}
-
-function paintWorld() {
-  renderer.draw();
-  drawWearMap(wear);
-  // Brush trails of the stones in motion.
-  for (const s of stones) {
-    if (s.alive && s.wearTrack && s.wearTrack.length > 1) drawBrushTrail(s.wearTrack, s.team);
-  }
-  if (screen === SCREEN_AIM) {
-    drawAim(aimX, 0.07, aimX, 0.9, speed, true);
-  } else if (delivering) {
-    drawAim(delivering.x, delivering.y, delivering.x, 0.9, speed, false);
-  }
-  drawBrush(brushX, brushY, sweeping);
-  drawStones(stones);
-  drawHud(hud.end, hud.hammer, hud.scores, hud.message, totalsLine());
 }
 
 function runShot(name) {
@@ -249,14 +236,14 @@ function runShot(name) {
   requestAnimationFrame(paint);
 }
 
-/** Build a curved trail of points from (x0,y0) to (x1,y1), bowing by `curl` across the sheet. */
-function makeTrail(x0, y0, x1, y1, curl) {
+/** Build a curved trail (pixel points) bowing by `curlPx` across the sheet. */
+function makeTrail(x0, y0, x1, y1, curlPx) {
   const pts = [];
-  const n = 28;
+  const n = 30;
   for (let i = 0; i <= n; i++) {
     const t = i / n;
-    const x = x0 + (x1 - x0) * t + curl * Math.sin(Math.PI * t);
-    const y = y0 + (y1 - y0) * t;
+    const x = x0 + (x1 - x0) * t;
+    const y = y0 + (y1 - y0) * t + curlPx * Math.sin(Math.PI * t);
     pts.push({ x, y });
   }
   return pts;
@@ -268,92 +255,112 @@ function depositWear(track, radius) {
 
 function stageShot(name) {
   resetGame();
-  // Clear any wear left from a previous frame.
   for (let i = 0; i < wear.length; i++) wear[i] = 0;
 
-  const place = (team, x, y, handleDir, spd, trail) => {
-    const s = createStone(team, handleDir, spd);
-    s.x = x; s.y = y; s.settled = true; s.alive = true;
+  const place = (team, px, py, handleDir, trail) => {
+    const s = createStone(team, handleDir, 0, py);
+    s.px = px; s.py = py; s.settled = true; s.alive = true;
     s.wearTrack = trail || [];
     if (trail) depositWear(trail, s.radius * 1.5);
     stones.push(s);
     hud.registerStone(s);
+    return s;
   };
 
-  if (name === 'start' || name === 'plan') {
-    // The planning view: aim guide, weight meter, ringed house and the rink's counts.
+  if (name === 'plan') {
     screen = SCREEN_AIM;
-    place('red', 0.02, 0.80, 1, 0.20, makeTrail(0.0, 0.07, 0.02, 0.80, 0.05));
-    place('yellow', -0.05, 0.86, -1, 0.20, makeTrail(-0.02, 0.07, -0.05, 0.86, -0.05));
-    place('red', 0.09, 0.84, 1, 0.20, makeTrail(0.06, 0.07, 0.09, 0.84, 0.04));
-    aimX = -0.02; handle = 1; speed = 0.28;
-    if (window.__wearArray) {
-      // extra pre-worn tracks so the pebble memory reads clearly
-      depositWear(makeTrail(-0.2, 0.1, -0.12, 0.78, -0.08), 0.05);
-      depositWear(makeTrail(0.2, 0.1, 0.14, 0.78, 0.08), 0.05);
-    }
+    place('red', 760, 316, 1, makeTrail(NEAR_HOG_X, 328, 760, 316, 8));
+    place('yellow', 730, 356, -1, makeTrail(NEAR_HOG_X, 328, 730, 356, -8));
+    place('red', 790, 350, 1, makeTrail(NEAR_HOG_X, 328, 790, 350, 6));
+    aimX = -0.05; handle = 1; speed = 480;
+    hud.scores.red = 4; hud.scores.yellow = 3; hud.end = 5; hud.hammer = 'yellow';
     announce('Plan the end: aim, set turn (Z/X), set weight (up/down), deliver (Enter).');
     return;
   }
-
   if (name === 'play') {
-    // Cover: busy end - stones in the house from both teams, a red stone curling in, brush active.
     screen = SCREEN_DELIVER;
-    place('red', 0.01, 0.80, 1, 0.20, makeTrail(0.0, 0.07, 0.01, 0.80, 0.05));
-    place('yellow', 0.06, 0.88, -1, 0.20, makeTrail(0.02, 0.07, 0.06, 0.88, -0.04));
-    place('red', -0.05, 0.86, -1, 0.20, makeTrail(-0.03, 0.07, -0.05, 0.86, -0.04));
-    place('yellow', -0.09, 0.91, 1, 0.20, makeTrail(-0.10, 0.07, -0.09, 0.91, 0.03));
-    place('red', 0.10, 0.79, 1, 0.20, makeTrail(0.08, 0.07, 0.10, 0.79, 0.05));
-    delivering = createStone('red', 1, 0.30);
-    delivering.x = 0.04; delivering.y = 0.46;
-    delivering.wearTrack = makeTrail(0.0, 0.07, 0.04, 0.46, 0.05);
-    depositWear(delivering.wearTrack, delivering.radius * 1.5);
-    stones.push(delivering);
-    aimX = 0.04; handle = 1; speed = 0.30;
-    brushX = 0.04; brushY = 0.46;
+    place('red', 760, 318, 1, makeTrail(NEAR_HOG_X, 328, 760, 318, 8));
+    place('yellow', 742, 348, -1, makeTrail(NEAR_HOG_X, 328, 742, 348, -10));
+    place('red', 786, 344, 1, makeTrail(NEAR_HOG_X, 328, 786, 344, 9));
+    place('yellow', 722, 310, 1, makeTrail(NEAR_HOG_X, 328, 722, 310, -6));
+    place('red', 806, 300, -1, makeTrail(NEAR_HOG_X, 328, 806, 300, 10));
+    const d = createStone('red', 1, 0, 330);
+    d.px = 520; d.py = 330;
+    d.wearTrack = makeTrail(NEAR_HOG_X, 328, 520, 330, 12);
+    depositWear(d.wearTrack, d.radius * 1.5);
+    stones.push(d);
+    delivering = d;
     sweeping = true;
-    hud.scores.red = 4; hud.scores.yellow = 3;
-    hud.end = 5; hud.hammer = 'yellow';
-    announce('Red sweeps to curl the last stone in - pebble memory bends the line.');
+    hud.scores.red = 4; hud.scores.yellow = 3; hud.end = 5; hud.hammer = 'yellow';
+    announce('Red sweeps the last stone home - pebble memory bends the line.');
     return;
   }
-
   if (name === 'sweep') {
-    // Sweeping depth: a yellow stone sweeping hard down a worn track, brush mid-stroke.
     screen = SCREEN_DELIVER;
-    place('red', -0.02, 0.84, -1, 0.20, makeTrail(-0.01, 0.07, -0.02, 0.84, -0.04));
-    place('yellow', 0.02, 0.88, 1, 0.20, makeTrail(0.0, 0.07, 0.02, 0.88, 0.03));
-    place('red', 0.07, 0.90, 1, 0.20, makeTrail(0.06, 0.07, 0.07, 0.90, 0.04));
-    delivering = createStone('yellow', -1, 0.32);
-    delivering.x = -0.03; delivering.y = 0.58;
-    delivering.wearTrack = makeTrail(0.0, 0.07, -0.03, 0.58, -0.06);
-    depositWear(delivering.wearTrack, delivering.radius * 1.5);
-    stones.push(delivering);
+    place('red', 756, 322, -1, makeTrail(NEAR_HOG_X, 328, 756, 322, 8));
+    place('yellow', 772, 350, 1, makeTrail(NEAR_HOG_X, 328, 772, 350, -9));
+    place('red', 730, 300, 1, makeTrail(NEAR_HOG_X, 328, 730, 300, 7));
+    const d = createStone('yellow', -1, 0, 350);
+    d.px = 600; d.py = 350;
+    d.wearTrack = makeTrail(NEAR_HOG_X, 328, 600, 350, -14);
+    depositWear(d.wearTrack, d.radius * 1.5);
+    stones.push(d);
+    delivering = d;
     sweeping = true;
-    brushX = -0.03; brushY = 0.58;
-    hud.scores.red = 3; hud.scores.yellow = 4;
-    hud.end = 7; hud.hammer = 'red';
-    announce('Yellow sweeps hard: the run straightens and the stone carries farther.');
+    hud.scores.red = 3; hud.scores.yellow = 4; hud.end = 7; hud.hammer = 'red';
+    announce('Yellow sweeps hard: the run straightens and carries farther.');
     return;
   }
-
   if (name === 'end') {
-    // End complete: full four-foot cluster, scoreboard and hammer.
     screen = SCREEN_ENDSCORE;
-    place('red', 0.01, 0.82, 1, 0.20, makeTrail(0.0, 0.07, 0.01, 0.82, 0.05));
-    place('red', -0.04, 0.85, -1, 0.20, makeTrail(-0.02, 0.07, -0.04, 0.85, -0.04));
-    place('yellow', 0.06, 0.87, 1, 0.20, makeTrail(0.04, 0.07, 0.06, 0.87, 0.05));
-    place('yellow', 0.09, 0.84, -1, 0.20, makeTrail(0.08, 0.07, 0.09, 0.84, -0.03));
-    place('red', 0.11, 0.90, 1, 0.20, makeTrail(0.10, 0.07, 0.11, 0.90, 0.04));
-    place('yellow', -0.10, 0.90, -1, 0.20, makeTrail(-0.09, 0.07, -0.10, 0.90, -0.04));
-    hud.scores.red = 4; hud.scores.yellow = 2;
-    hud.end = 5; hud.hammer = 'yellow';
-    announce('End complete - Red scores 2. Hammer to Yellow.');
+    place('red', 758, 320, 1, makeTrail(NEAR_HOG_X, 328, 758, 320, 8));
+    place('red', 736, 340, -1, makeTrail(NEAR_HOG_X, 328, 736, 340, -7));
+    place('yellow', 780, 346, 1, makeTrail(NEAR_HOG_X, 328, 780, 346, 8));
+    place('yellow', 812, 312, -1, makeTrail(NEAR_HOG_X, 328, 812, 312, -8));
+    place('red', 796, 300, 1, makeTrail(NEAR_HOG_X, 328, 796, 300, 9));
+    place('yellow', 706, 356, -1, makeTrail(NEAR_HOG_X, 328, 706, 356, -6));
+    hud.scores.red = 4; hud.scores.yellow = 2; hud.end = 5; hud.hammer = 'yellow';
+    lastResult = { winner: 'red', points: 2, scores: { red: 4, yellow: 2 }, hammer: 'yellow', end: 5 };
+    announce('End 5 complete - Red scores 2. Hammer to Yellow.');
     return;
   }
 }
 
+// Deterministic end simulation for automated testing: plays the rest of the current end
+// with the opponent's own AI for both teams and returns the scoring result.
+window.__game = {
+  get screen() { return screen; },
+  get state() {
+    return {
+      screen, end: hud.end, hammer: hud.hammer,
+      scores: { red: hud.scores.red, yellow: hud.scores.yellow },
+      stonesDelivered,
+      alive: stones.filter((s) => s.alive).length,
+    };
+  },
+  start() { if (screen === SCREEN_TITLE) startEnd(); },
+  simEnd() {
+    if (screen === SCREEN_TITLE) startEnd();
+    const startEndNo = hud.end;
+    let guard = 0;
+    while (hud.end === startEndNo && guard < 400000) {
+      if (screen === SCREEN_AIM) {
+        const team = hud.teamFor(stonesDelivered);
+        const pick = opponent.pick({ stones }, team);
+        aimX = pick.aimX; handle = pick.handle; speed = pick.speed;
+        deliverCurrent();
+      } else if (screen === SCREEN_DELIVER) {
+        step();
+      } else if (screen === SCREEN_ENDSCORE) {
+        break;
+      } else break;
+      guard += 1;
+    }
+    return hud.lastResult;
+  },
+};
+
 if (shot) runShot(shot);
-else { resetGame(); requestAnimationFrame((t) => frame(t)); }
+else { resetGame(); requestAnimationFrame(frame); }
 
 export { };

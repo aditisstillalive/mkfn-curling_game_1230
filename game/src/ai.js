@@ -1,54 +1,48 @@
 // Opponent AI: picks an aim, handle and weight for each of its deliveries. It prefers
 // draw shots toward the button when the house is open and take-outs (higher weight, aimed
 // at the opponent's closest stone) when it needs to clear the house. Simple, predictable
-// and beatable - the human still has the last stone when they hold the hammer.
+// and beatable - the human still throws the last stone when they hold the hammer.
 
-import { BUTTON_X, BUTTON_Y } from './hud.js';
-import { NEAR_HOG_Y } from './ice.js';
+import { HOUSE_X, HOUSE_Y, HOUSE_RADIUS, AIM_HALF, CENTRE_Y } from './ice.js';
 
 export function createOpponent() {
   let rng = () => Math.random();
 
   function seed(s) {
-    let state = s;
+    let state = s >>> 0;
     rng = () => {
-      state = (state * 1664525 + 1013904223) >>> 0;
-      return (state >>> 0) / 4294967296;
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      return state / 4294967296;
     };
+  }
+
+  function inHouse(s) {
+    return Math.hypot(s.px - HOUSE_X, s.py - HOUSE_Y) <= HOUSE_RADIUS + s.radius;
   }
 
   function pick(world, team) {
     const stones = world.stones;
-    const myStones = stones.filter((s) => s.team === team && s.alive);
-    const oppStones = stones.filter((s) => s.team !== team && s.alive);
-    const inHouse = (s) => {
-      const dx = s.x - BUTTON_X;
-      const dy = s.y - BUTTON_Y;
-      return Math.sqrt(dx * dx + dy * dy) < 0.14;
-    };
-    const oppInHouse = oppStones.filter(inHouse);
-    const myInHouse = myStones.filter(inHouse);
+    const oppIn = stones.filter((s) => s.team !== team && s.alive && s.settled && inHouse(s));
+    const myIn = stones.filter((s) => s.team === team && s.alive && s.settled && inHouse(s));
 
-    let aimX, handle, speed;
-    if (oppInHouse.length > 0 && myInHouse.length === 0) {
+    let aimPx, handle, speed;
+    if (oppIn.length > 0 && myIn.length === 0) {
       // Take-out: aim at the opponent's stone nearest the button, heavier weight.
-      const target = oppInHouse.reduce((a, b) => {
-        const da = (a.x - BUTTON_X) ** 2 + (a.y - BUTTON_Y) ** 2;
-        const db = (b.x - BUTTON_X) ** 2 + (b.y - BUTTON_Y) ** 2;
+      const target = oppIn.reduce((a, b) => {
+        const da = (a.px - HOUSE_X) ** 2 + (a.py - HOUSE_Y) ** 2;
+        const db = (b.px - HOUSE_X) ** 2 + (b.py - HOUSE_Y) ** 2;
         return da < db ? a : b;
       });
-      aimX = target.x + (rng() - 0.5) * 0.06;
+      aimPx = target.py + (rng() - 0.5) * 10;
       handle = rng() < 0.5 ? -1 : 1;
-      speed = 0.34 + rng() * 0.06;
+      speed = 555 + rng() * 45;
     } else {
       // Draw: aim at the button with a little spread, softer weight.
-      aimX = (rng() - 0.5) * 0.12;
+      aimPx = HOUSE_Y + (rng() - 0.5) * 30;
       handle = rng() < 0.5 ? -1 : 1;
-      speed = 0.22 + rng() * 0.08;
+      speed = 445 + rng() * 45;
     }
-    // Clamp.
-    aimX = Math.max(-0.9, Math.min(0.9, aimX));
-    speed = Math.max(0.15, Math.min(0.4, speed));
+    const aimX = Math.max(-1, Math.min(1, (aimPx - CENTRE_Y) / AIM_HALF));
     return { aimX, handle, speed };
   }
 

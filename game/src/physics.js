@@ -1,106 +1,114 @@
-// Stone physics: sliding, curl, sweeping and collisions. A stone keeps its handle (turn)
-// through the whole delivery; curl grows as the stone slows (a real stone curls most at the
-// end of its run), sweeping eases the friction and the curl so the stone runs farther and
-// straighter, and the pebble memory (ice.js) pulls a stone into the tracks earlier stones
-// wore - so a played shot reshapes the sheet for every shot after it.
+// Stone physics in pixel space: sliding, curl, sweeping and collisions. A stone keeps its
+// handle (turn) through the whole delivery; curl grows as the stone slows (a real stone
+// curls most at the end of its run), sweeping eases the friction and the curl so the stone
+// runs farther and straighter, and the pebble memory (ice.js) pulls a stone into the tracks
+// earlier stones wore - so a played shot reshapes the sheet for every shot after it.
 
-import { NEAR_HOG_Y, FAR_HOG_Y, BACK_LINE_Y, addWear, wearAt } from './ice.js';
+import { STONE_RADIUS, SHEET, NEAR_HOG_X, FAR_HOG_X, BACK_LINE_X, addWear, wearAt } from './ice.js';
 
-const STONE_RADIUS = 0.036;       // in sheet-width units
-const STONE_MASS = 1;
-const FRICTION = 0.988;           // per step, on fresh ice
-const SWEEP_FRICTION = 0.996;     // swept ice keeps more speed
-const CURL_RATE = 0.0014;         // curl acceleration per step at full speed
-const SLOW_CURL_BOOST = 4;        // curl grows as speed drops (end-of-run curl)
-const SWEEP_CURL_REDUCE = 0.55;   // sweeping cuts curl this far
+const FRICTION = 0.988;           // per 1/60 s step on fresh ice
+const SWEEP_FRICTION = 0.991;     // swept ice keeps more speed (about +20% distance)
+const CURL_K = 12;                // lateral curl acceleration, px/s^2
+const SLOW_BOOST = 1.4;           // curl grows as speed drops (end-of-run curl)
+const SWEEP_CURL_REDUCE = 0.55;   // sweeping cuts curl by about half
+const MAX_SPEED = 640;            // reference top speed for the slow-curl factor
 const COLLISION_BOUNCE = 0.5;     // stones keep this fraction of impact speed
-const WEAR_DEPOSIT = 0.15;        // wear a stone lays down per step while moving
+const WEAR_DEPOSIT = 0.35;        // wear a stone lays down per step while moving
+const SETTLE_SPEED = 14;          // px/s below which a stone is at rest
+const MIN_SPEED = 360;            // draw weight just reaches the house
+const MAX_SHOT_SPEED = 620;       // take-out weight runs through the house
 
-const DIRECTION_DOWN = 1;         // y increases down the sheet, away from the player
-
-/** Create a stone delivered from the hack. */
-function createStone(team, handle, speed) {
-  // Start on the centre line at the near hog line, moving down the sheet.
+/** Create a stone delivered from the near hog line. speedPx is in px/s toward the house. */
+export function createStone(team, handle, speedPx, startY) {
   return {
-    team,            // 'red' | 'yellow'
-    handle,          // -1 (curl left / counter-clockwise) | +1 (curl right / clockwise)
-    x: 0,
-    y: NEAR_HOG_Y,
-    vx: 0,
-    vy: DIRECTION_DOWN * speed,
+    team,                  // 'red' | 'yellow'
+    handle,                // -1 | +1 turn direction
+    px: NEAR_HOG_X,
+    py: startY,
+    vx: speedPx,
+    vy: 0,
     radius: STONE_RADIUS,
     alive: true,
     settled: false,
-    wearTrack: [],   // points this stone wore, drawn as its brush trail
+    wearTrack: [],         // points this stone wore (its brush trail)
   };
 }
 
-function stepStone(stone, dt, sweeping) {
+export function stepStone(stone, dt, sweeping) {
   if (!stone.alive || stone.settled) return;
-  const friction = sweeping ? SWEEP_FRICTION : FRICTION;
-  stone.vx *= friction;
-  stone.vy *= friction;
+  const f = sweeping ? SWEEP_FRICTION : FRICTION;
+  stone.vx *= f;
+  stone.vy *= f;
 
-  // Curl: force perpendicular to velocity, strongest as the stone slows.
   const speed = Math.sqrt(stone.vx * stone.vx + stone.vy * stone.vy);
-  const curlBase = CURL_RATE * SLOW_CURL_BOOST / Math.max(0.15, speed);
-  const curl = sweeping ? curlBase * SWEEP_CURL_REDUCE : curlBase;
-  // Perpendicular to velocity: (-vy, vx) normalised, times handle (turn direction).
-  const px = -stone.vy / Math.max(0.01, speed);
-  const py = stone.vx / Math.max(0.01, speed);
-  stone.vx += stone.handle * curl * px;
-  stone.vy += stone.handle * curl * py;
+  if (speed < 1e-6) { settle(stone); return; }
 
-  // Pebble memory: the stone curls into the worn track under it.
-  const w = wearAt(stone.x, stone.y);
+  // Curl: lateral acceleration perpendicular to velocity, stronger as the stone slows.
+  const slow = Math.max(0, 1 - speed / MAX_SPEED);
+  let curl = CURL_K * (1 + SLOW_BOOST * slow);
+  if (sweeping) curl *= SWEEP_CURL_REDUCE;
+  const nx = -stone.vy / speed;
+  const ny = stone.vx / speed;
+  stone.vx += stone.handle * curl * nx * dt;
+  stone.vy += stone.handle * curl * ny * dt;
+
+  // Pebble memory: the stone drifts toward the worn track under it.
+  const w = wearAt(stone.px, stone.py);
   if (w > 0.05) {
-    // Wear pulls the stone sideways along the track gradient (across-sheet component).
-    const gx = wearAt(stone.x + 0.008, stone.y) - wearAt(stone.x - 0.008, stone.y);
-    stone.vx += stone.handle * gx * 0.0012 * w;
+    const gy = wearAt(stone.px, stone.py + 6) - wearAt(stone.px, stone.py - 6);
+    stone.vy += gy * 24 * w * dt;
   }
 
-  stone.x += stone.vx * dt;
-  stone.y += stone.vy * dt;
+  stone.px += stone.vx * dt;
+  stone.py += stone.vy * dt;
 
   // Deposit wear along the path (the stone's brush trail).
-  stone.wearTrack.push({ x: stone.x, y: stone.y });
-  addWear(stone.x, stone.y, stone.radius * 1.6, WEAR_DEPOSIT);
+  stone.wearTrack.push({ x: stone.px, y: stone.py });
+  addWear(stone.px, stone.py, stone.radius * 1.5, WEAR_DEPOSIT);
 
-  // Hog-line rules: must cross the near hog on delivery (handled at release) and must
-  // pass the far hog line to stay in play; past the back line is out.
-  if (stone.y > FAR_HOG_Y && stone.y < BACK_LINE_Y) {
-    // in play band
-  } else if (stone.y >= BACK_LINE_Y || stone.y <= NEAR_HOG_Y) {
+  // Out of play: past the back line, or into the side boards / behind the hack.
+  if (stone.px > BACK_LINE_X || stone.px < SHEET.x0 || stone.py < SHEET.y0 + stone.radius || stone.py > SHEET.y1 - stone.radius) {
     stone.alive = false;
+    return;
   }
-  if (speed < 0.0004) stone.settled = true;
+  if (speed < SETTLE_SPEED) settle(stone);
 }
 
-function resolveCollision(a, b) {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
+/** A stone at rest: if it never reached the far hog line it is out of play. */
+function settle(stone) {
+  stone.settled = true;
+  stone.vx = 0; stone.vy = 0;
+  if (stone.px < FAR_HOG_X) stone.alive = false;
+}
+
+/** Circle-circle collision in pixel space (equal mass, elastic-ish). Returns true if hit. */
+export function resolveCollision(a, b) {
+  if (!a.alive || !b.alive) return false;
+  const dx = b.px - a.px;
+  const dy = b.py - a.py;
   const dist = Math.sqrt(dx * dx + dy * dy);
   const minDist = a.radius + b.radius;
   if (dist >= minDist || dist === 0) return false;
   const nx = dx / dist;
   const ny = dy / dist;
-  // Push apart so they no longer overlap.
   const overlap = minDist - dist;
-  a.x -= nx * overlap * 0.5;
-  a.y -= ny * overlap * 0.5;
-  b.x += nx * overlap * 0.5;
-  b.y += ny * overlap * 0.5;
-  // Exchange normal velocity (elastic, equal mass), keep some energy.
+  a.px -= nx * overlap * 0.5;
+  a.py -= ny * overlap * 0.5;
+  b.px += nx * overlap * 0.5;
+  b.py += ny * overlap * 0.5;
   const rvx = b.vx - a.vx;
   const rvy = b.vy - a.vy;
   const velAlongNormal = rvx * nx + rvy * ny;
-  if (velAlongNormal > 0) return false; // already separating
+  if (velAlongNormal > 0) return false;
   const j = -(1 + COLLISION_BOUNCE) * velAlongNormal / 2;
   a.vx -= j * nx * 0.5;
   a.vy -= j * ny * 0.5;
   b.vx += j * nx * 0.5;
   b.vy += j * ny * 0.5;
+  // A settled stone that gets hit is moving again.
+  if (a.settled && (Math.abs(a.vx) + Math.abs(a.vy)) > 2) a.settled = false;
+  if (b.settled && (Math.abs(b.vx) + Math.abs(b.vy)) > 2) b.settled = false;
   return true;
 }
 
-export { STONE_RADIUS, createStone, stepStone, resolveCollision };
+export { STONE_RADIUS, MIN_SPEED, MAX_SHOT_SPEED };
