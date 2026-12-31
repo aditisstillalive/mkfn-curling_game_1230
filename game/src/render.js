@@ -206,11 +206,14 @@ export function drawStones(stones, scoredSet) {
     if (!s.alive) continue;
     drawStone(s, scoredSet && scoredSet.has(s));
   }
-  // Number the scoring stones after the drawing pass.
+  // Number the scoring stones after the drawing pass, ranked by distance to the button so
+  // the on-ice badges match the HOUSE CAM order (1 = closest to the button).
   if (scoredSet) {
-    let n = 1;
-    for (const s of stones) {
-      if (!s.alive || !scoredSet.has(s)) continue;
+    const scored = stones
+      .filter((s) => s.alive && scoredSet.has(s))
+      .sort((a, b) => Math.hypot(a.px - HOUSE_X, a.py - HOUSE_Y) - Math.hypot(b.px - HOUSE_X, b.py - HOUSE_Y));
+    scored.forEach((s, i) => {
+      const n = i + 1;
       ctx.beginPath();
       ctx.fillStyle = '#ffd166';
       ctx.arc(s.px + s.radius * 0.95, s.py - s.radius * 0.95, 9, 0, Math.PI * 2);
@@ -220,8 +223,7 @@ export function drawStones(stones, scoredSet) {
       ctx.textAlign = 'center';
       ctx.fillText(String(n), s.px + s.radius * 0.95, s.py - s.radius * 0.95 + 4);
       ctx.textAlign = 'left';
-      n += 1;
-    }
+    });
   }
 }
 
@@ -414,10 +416,11 @@ export function drawHouseCam(stones) {
   ctx.font = '9px system-ui, sans-serif';
   ctx.fillText('ranked · distance to button (m)', px + 8, py + 27);
 
-  // Zoomed house: one scale k for both the rings and the stones.
+  // Zoomed house: one scale k for both the rings and the stones (k=0.52 keeps a stone on
+  // the 12-foot ring inside the left margin and clear of the ranked sidebar).
   const cx = px + 64;
   const cy = py + 106;
-  const k = 0.68;
+  const k = 0.52;
   drawHouseRings(cx, cy, k, false);
 
   const inHouseList = [];

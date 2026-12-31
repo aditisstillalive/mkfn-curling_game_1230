@@ -70,7 +70,7 @@ export function createHud() {
       message = `Blank end - hammer stays with ${hammer}.`;
     }
     history.push({ end, red: winner === 'red' ? points : 0, yellow: winner === 'yellow' ? points : 0 });
-    lastResult = { winner, points, scores: { ...scores }, hammer, end, scored };
+    lastResult = { winner, points, scores: { ...scores }, hammer, end, scored, message };
     end += 1;
     stonesThisEnd = [];
     return lastResult;
