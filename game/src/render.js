@@ -6,7 +6,7 @@
 import { CANVAS_W, CANVAS_H, SHEET, SHEET_W, SHEET_H, CENTRE_Y, HACK_X, NEAR_HOG_X,
   FAR_HOG_X, BACK_LINE_X, HOUSE_X, HOUSE_Y, HOUSE_RADIUS, EIGHT_FOOT_RADIUS,
   FOUR_FOOT_RADIUS, BUTTON_RADIUS, STONE_RADIUS, WEAR_COLS, WEAR_ROWS, PANEL_X, AIM_HALF } from './ice.js';
-import { simulateShot } from './physics.js';
+import { simulateShot, MIN_SPEED, MAX_SHOT_SPEED } from './physics.js';
 
 let canvas;
 let ctx;
@@ -324,7 +324,7 @@ export function drawAim(startY, handle, speed, showMeter) {
     const by = startY + 40;
     ctx.fillStyle = 'rgba(16,22,43,0.85)';
     ctx.fillRect(bx, by, 16, 74);
-    const frac = Math.max(0, Math.min(1, (speed - 320) / 200));
+    const frac = Math.max(0, Math.min(1, (speed - MIN_SPEED) / (MAX_SHOT_SPEED - MIN_SPEED)));
     ctx.fillStyle = frac > 0.72 ? '#ff7a5c' : frac > 0.42 ? '#ffd166' : '#7bd88f';
     const h = Math.max(4, frac * 70);
     ctx.fillRect(bx + 2, by + 72 - h, 12, h);
@@ -639,7 +639,7 @@ export function drawHud(end, hammer, scores, message, totals, phaseLabel) {
 export function drawEndBanner(result) {
   if (!result) return;
   // Kept fully left of the house so the numbered scoring stones stay visible.
-  const cx = 245;
+  const cx = 235;
   const cy = 320;
   const hw = 180;
   ctx.fillStyle = '#10162b';

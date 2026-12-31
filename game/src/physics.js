@@ -17,7 +17,7 @@ const MAX_SPEED = 640;            // reference top speed for the slow-curl facto
 const COLLISION_BOUNCE = 0.88;    // stones keep this fraction of impact speed (crisp take-outs)
 const WEAR_DEPOSIT = 0.35;        // wear a stone lays down per step while moving
 const SETTLE_SPEED = 14;          // px/s below which a stone is at rest
-const MIN_SPEED = 320;            // lightest weight: a guard just past the far hog line
+const MIN_SPEED = 260;            // lightest weight: a guard in the Free Guard Zone (clears the hog with curl)
 const MAX_SHOT_SPEED = 520;       // take-out weight runs through the house
 
 /** Create a stone delivered from the near hog line. speedPx is in px/s toward the house. */

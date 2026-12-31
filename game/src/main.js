@@ -202,10 +202,10 @@ function step() {
   }
 }
 
-function totalsLine() {
+function totalsLine(shownEnd) {
   let tracks = 0;
   for (let i = 0; i < wear.length; i++) if (wear[i] > 0.02) tracks += 1;
-  return `END ${Math.min(hud.end, ENDS)}/16  ·  HAMMER ${hud.hammer.toUpperCase()}  ·  ${STONES_PER_END} STONES/END (${STONES_PER_TEAM}/TEAM)  ·  ${TOTAL_STONES} STONES  ·  PEBBLE TRACKS ${tracks}  ·  ${ENDS} ENDS  ·  FREE GUARD ZONE: FIRST 5`;
+  return `END ${Math.min(shownEnd, ENDS)}/16  ·  HAMMER ${hud.hammer.toUpperCase()}  ·  ${STONES_PER_END} STONES/END (${STONES_PER_TEAM}/TEAM)  ·  ${TOTAL_STONES} STONES  ·  PEBBLE TRACKS ${tracks}  ·  ${ENDS} ENDS  ·  FREE GUARD ZONE: FIRST 5`;
 }
 
 function phaseLabel() {
@@ -245,13 +245,15 @@ function paintWorld() {
   drawStones(stones, scoredSet);
   if (screen === SCREEN_ENDSCORE) drawEndBanner(lastResult);
 
-  // Broadcast panels.
+  // Broadcast panels. On the end-score screen show the end just completed (hud.end has
+  // already advanced to the next end).
+  const shownEnd = (screen === SCREEN_ENDSCORE && lastResult) ? lastResult.end : hud.end;
   drawHouseCam(stones);
-  drawEndScoreboard(hud.history, Math.min(hud.end, ENDS));
+  drawEndScoreboard(hud.history, Math.min(shownEnd, ENDS));
   const rc = rackCounts();
   drawRack(rc.red, rc.yellow);
 
-  drawHud(hud.end, hud.hammer, hud.scores, hud.message || (screen === SCREEN_ENDSCORE && lastResult ? lastResult.message : ''), totalsLine(), phaseLabel());
+  drawHud(Math.min(shownEnd, ENDS), hud.hammer, hud.scores, hud.message || (screen === SCREEN_ENDSCORE && lastResult ? lastResult.message : ''), totalsLine(shownEnd), phaseLabel());
   if (screen === SCREEN_TITLE) drawTitleOverlay();
   if (screen === SCREEN_GAMEOVER) drawGameOverOverlay(hud.scores);
 }
@@ -353,9 +355,9 @@ function stageShot(name) {
     hud.hammer = 'yellow';
     aimX = -0.10; handle = 1; speed = 380;
     input.aimX = aimX; input.handle = handle; input.speed = speed;
-    place('red', 600, 318, 1, 280, 8);
+    place('red', 600, 310, 1, 280, 8);
     place('yellow', 582, 352, -1, 380, -10);
-    place('red', 622, 350, 1, 250, 10);
+    place('red', 624, 350, 1, 250, 10);
     place('yellow', GUARD_X, GUARD_Y, 1, 400, 6);   // guard in the Free Guard Zone
     hud.setMessage('Plan the end: the curl preview and weight come from the physics.');
     announce('Plan the end.');
@@ -365,15 +367,15 @@ function stageShot(name) {
     screen = SCREEN_DELIVER;
     seedHistory([{ end: 1, red: 1, yellow: 0 }, { end: 2, red: 0, yellow: 2 }, { end: 3, red: 1, yellow: 0 }, { end: 4, red: 0, yellow: 1 }]);
     hud.hammer = 'yellow';
-    place('red', 604, 316, 1, 290, 8);
-    place('yellow', 586, 350, -1, 390, -10);
-    place('red', 622, 348, 1, 250, 10);
-    place('yellow', 566, 308, -1, 420, -6);
-    place('red', 640, 302, 1, 300, 10);
+    place('red', 600, 305, 1, 290, 8);
+    place('yellow', 585, 350, -1, 390, -10);
+    place('red', 630, 345, 1, 250, 10);
+    place('yellow', 560, 310, -1, 420, -6);
+    place('red', 645, 295, 1, 300, 10);
     place('yellow', GUARD_X, GUARD_Y, 1, 400, 6);   // guard in the Free Guard Zone
     const d = createStone('red', 1, 0, 300);
-    d.px = 430; d.py = 330;
-    d.wearTrack = makeTrail(NEAR_HOG_X, 300, 430, 330, 12);
+    d.px = 430; d.py = 340;
+    d.wearTrack = makeTrail(NEAR_HOG_X, 300, 430, 340, 12);
     depositWear(d.wearTrack, d.radius * 1.5);
     stones.push(d);
     delivering = d;
@@ -389,9 +391,9 @@ function stageShot(name) {
       { end: 4, red: 0, yellow: 1 }, { end: 5, red: 1, yellow: 0 }, { end: 6, red: 0, yellow: 1 },
     ]);
     hud.hammer = 'red';
-    place('red', 600, 322, -1, 280, 8);
-    place('yellow', 616, 350, 1, 380, -9);
-    place('red', 574, 300, 1, 250, 7);
+    place('red', 600, 300, -1, 280, 8);
+    place('yellow', 640, 335, 1, 380, -9);
+    place('red', 560, 335, 1, 250, 7);
     place('yellow', GUARD_X, GUARD_Y, -1, 400, -6);   // guard
     const d = createStone('yellow', -1, 0, 350);
     d.px = 470; d.py = 350;
@@ -408,18 +410,18 @@ function stageShot(name) {
     screen = SCREEN_ENDSCORE;
     seedHistory([
       { end: 1, red: 1, yellow: 0 }, { end: 2, red: 0, yellow: 2 }, { end: 3, red: 0, yellow: 0 },
-      { end: 4, red: 1, yellow: 0 }, { end: 5, red: 2, yellow: 0 },
+      { end: 4, red: 1, yellow: 0 },
     ]);
-    hud.end = 5;              // show END 5 / 16 alongside the END 5 COMPLETE banner
     hud.hammer = 'yellow';
-    const r1 = place('red', 600, 322, 1, 290, 8);
-    const r2 = place('red', 580, 342, -1, 390, -7);
-    place('yellow', 622, 346, 1, 250, 8);
-    place('yellow', 646, 310, -1, 420, -8);
-    place('red', 636, 316, 1, 300, 9);
-    place('yellow', 556, 360, -1, 400, -6);
-    place('red', 612, 300, 1, 260, 9);
-    place('red', 566, 330, -1, 340, -7);
+    // Every centre is at least 38px from every other. Red's two closest stones score (+2);
+    // the nearest yellow stone (51px) is farther than both, so the house cam agrees with +2.
+    place('red', 597, 300, 1, 290, 8);
+    place('red', 555, 315, -1, 390, -7);
+    place('yellow', 640, 300, 1, 250, 8);
+    place('yellow', 565, 375, -1, 420, -8);
+    place('red', 655, 375, 1, 300, 9);
+    place('yellow', 520, 280, -1, 400, -6);
+    place('red', 690, 320, 1, 260, 9);
     place('yellow', GUARD_X, GUARD_Y, 1, 400, 6);
     // Fill the remaining deliveries with stones that were taken out (out of play, not drawn).
     const dead = (team) => {
@@ -428,11 +430,11 @@ function stageShot(name) {
       stones.push(s);
       hud.registerStone(s);
     };
-    for (let i = 0; i < 3; i++) dead('red');     // 8 red delivered in all
+    for (let i = 0; i < 4; i++) dead('red');     // 8 red delivered in all
     for (let i = 0; i < 4; i++) dead('yellow');  // 8 yellow delivered in all
-    lastResult = { winner: 'red', points: 2, scores: { red: 4, yellow: 2 }, hammer: 'yellow', end: 5, scored: [r1, r2] };
-    hud.setMessage('End 5 complete - Red scores 2 (scoring stones numbered). Hammer to Yellow.');
-    announce('End 5 complete.');
+    lastResult = hud.scoreEnd();                 // score the staged stones for real
+    hud.setMessage(`${hud.message} Scoring stones numbered.`);
+    announce(hud.message);
     return;
   }
 }
