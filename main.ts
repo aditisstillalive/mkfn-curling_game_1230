@@ -27,7 +27,7 @@ mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 // Ship exactly the four chosen screenshots (first by name is the cover).
-const SHOT_FILES = ['1-play-v2.png', '2-sweep-v2.png', '3-end-v2.png', '4-plan-v2.png'];
+const SHOT_FILES = ['1-play-v3.png', '2-sweep-v3.png', '3-end-v3.png', '4-plan-v3.png'];
 for (const name of SHOT_FILES) {
   const src = join(here, 'screenshots', name);
   if (existsSync(src)) cpSync(src, join(out, 'screenshots', name));

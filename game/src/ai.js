@@ -25,7 +25,7 @@ export function createOpponent() {
     return Math.max(CENTRE_Y - AIM_HALF, Math.min(CENTRE_Y + AIM_HALF, y));
   }
 
-  /** Solve a throw that comes to rest nearest (targetX, targetY) with the given handle. */
+  /** Solve a draw that comes to rest nearest (targetX, targetY) with the given handle. */
   function solve(handle, targetX, targetY) {
     let startY = clampAim(targetY);
     let lo = MIN_SPEED;
@@ -36,7 +36,8 @@ export function createOpponent() {
       for (let k = 0; k < 16; k++) {
         const mid = (lo + hi) / 2;
         const r = simulateShot(startY, handle, mid, false);
-        if (!r.alive || r.px < targetX) lo = mid; else hi = mid;
+        // Out the back (!alive) means the stone ran too long, so it goes high, not low.
+        if (r.alive && r.px < targetX) lo = mid; else hi = mid;
       }
       const sp = (lo + hi) / 2;
       const r = simulateShot(startY, handle, sp, false);
@@ -48,29 +49,47 @@ export function createOpponent() {
     return best;
   }
 
+  /** Take-out: heavy weight straight through the target stone (not a come-to-rest solve). */
+  function solveTakeout(target, handle) {
+    const speed = 470 + rng() * 45;   // real take-out weight
+    let startY = clampAim(target.py);
+    for (let iter = 0; iter < 4; iter++) {
+      const r = simulateShot(startY, handle, speed, false);
+      let hitY = r.py;
+      let bestDx = Infinity;
+      for (const p of r.path) {
+        const d = Math.abs(p.x - target.px);
+        if (d < bestDx) { bestDx = d; hitY = p.y; }
+      }
+      const errY = target.py - hitY;
+      if (Math.abs(errY) < 2) break;
+      startY = clampAim(startY + errY);
+    }
+    return { speed, startY };
+  }
+
   function pick(world, team) {
     const stones = world.stones;
     const oppIn = stones.filter((s) => s.team !== team && s.alive && s.settled && inHouse(s));
     const myIn = stones.filter((s) => s.team === team && s.alive && s.settled && inHouse(s));
 
-    let targetX, targetY, handle;
     if (oppIn.length > 0 && myIn.length === 0) {
-      // Take-out: aim at the opponent's stone nearest the button, heavier weight.
+      // Take-out: heavy shot aimed through the opponent's stone nearest the button.
       const target = oppIn.reduce((a, b) => {
         const da = (a.px - HOUSE_X) ** 2 + (a.py - HOUSE_Y) ** 2;
         const db = (b.px - HOUSE_X) ** 2 + (b.py - HOUSE_Y) ** 2;
         return da < db ? a : b;
       });
-      targetX = target.px + (rng() - 0.5) * 8;
-      targetY = target.py + (rng() - 0.5) * 8;
-      handle = rng() < 0.5 ? -1 : 1;
-    } else {
-      // Draw: aim at the button with a little spread, softer weight.
-      targetX = HOUSE_X - 4 + (rng() - 0.5) * 24;
-      targetY = HOUSE_Y + (rng() - 0.5) * 44;
-      handle = rng() < 0.5 ? -1 : 1;
+      const handle = rng() < 0.5 ? -1 : 1;
+      const shot = solveTakeout(target, handle);
+      const aimX = Math.max(-1, Math.min(1, (shot.startY - CENTRE_Y) / AIM_HALF));
+      return { aimX, handle, speed: shot.speed };
     }
 
+    // Draw: aim at the button with a little spread, softer weight.
+    const targetX = HOUSE_X - 4 + (rng() - 0.5) * 24;
+    const targetY = HOUSE_Y + (rng() - 0.5) * 44;
+    const handle = rng() < 0.5 ? -1 : 1;
     const shot = solve(handle, targetX, targetY);
     const aimX = Math.max(-1, Math.min(1, (shot.startY - CENTRE_Y) / AIM_HALF));
     return { aimX, handle, speed: shot.speed };

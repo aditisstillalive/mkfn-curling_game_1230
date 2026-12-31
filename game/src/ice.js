@@ -21,7 +21,7 @@ export const PANEL_X = 750;                   // right broadcast column x
 
 export const HACK_X = SHEET.x0;                      // 16
 export const NEAR_HOG_X = SHEET.x0 + 0.10 * SHEET_W; // 89
-export const FAR_HOG_X = SHEET.x0 + 0.64 * SHEET_W;  // 481
+export const FAR_HOG_X = SHEET.x0 + 0.50 * SHEET_W;  // 379 (Free Guard Zone is >100px before the house)
 export const HOUSE_X = SHEET.x0 + 0.80 * SHEET_W;    // 597
 export const HOUSE_Y = CENTRE_Y;                     // 328
 export const HOUSE_RADIUS = 82;                      // 12-foot ring

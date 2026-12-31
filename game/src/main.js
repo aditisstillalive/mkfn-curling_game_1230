@@ -48,6 +48,7 @@ let last = performance.now();
 let stones = [];
 let stonesDelivered = 0;     // this end, 0 .. STONES_PER_END
 let delivering = null;
+let deliveredStone = null;   // the stone of the current delivery (for the FGZ rule)
 let aimX = 0;
 let handle = 1;
 let speed = 370;             // px/s delivery weight
@@ -62,6 +63,7 @@ function resetGame() {
   stones = [];
   stonesDelivered = 0;
   delivering = null;
+  deliveredStone = null;
   aimX = 0; handle = 1; speed = 370;
   sweeping = false;
   aiTimer = 0;
@@ -78,6 +80,7 @@ function startEnd() {
   stones = [];
   stonesDelivered = 0;
   delivering = null;
+  deliveredStone = null;
   sweeping = false;
   aiTimer = 0;
   lastResult = null;
@@ -102,6 +105,7 @@ function deliverCurrent() {
   stones.push(stone);
   hud.registerStone(stone);       // every delivered stone is registered for scoring
   delivering = stone;
+  deliveredStone = stone;
   stonesDelivered += 1;
   screen = SCREEN_DELIVER;
   sweeping = false;
@@ -156,17 +160,23 @@ function handleActions() {
   }
 }
 
-/** Free Guard Zone: restore any opponent guard knocked out of the FGZ or out of play. */
-function restoreGuards() {
+/**
+ * Free Guard Zone: before the first five stones settle, if an opponent's guard was removed
+ * from play (!alive), restore the guard and remove the offending delivered stone. Runs only
+ * once all stones have come to rest, so legal taps are never reverted mid-shot.
+ */
+function enforceFgz() {
   if (!snap) return;
   for (const g of snap) {
-    if (!g.s.alive || !isFreeGuard(g.s)) {
+    if (!g.s.alive) {
       g.s.alive = true;
       g.s.px = g.px; g.s.py = g.py;
       g.s.vx = 0; g.s.vy = 0;
-      g.s.settled = g.settled;
+      g.s.settled = true;
+      if (deliveredStone && deliveredStone.alive) deliveredStone.alive = false;
     }
   }
+  snap = null;
 }
 
 function step() {
@@ -175,17 +185,18 @@ function step() {
   // Advance every moving stone and resolve collisions every step.
   for (const s of stones) {
     if (!s.alive || s.settled) continue;
-    stepStone(s, STEP, sweeping && s === delivering, s === delivering);
+    stepStone(s, STEP, sweeping && s === delivering, s === deliveredStone);
   }
   for (let i = 0; i < stones.length; i++) {
     for (let j = i + 1; j < stones.length; j++) {
       resolveCollision(stones[i], stones[j]);
     }
   }
-  restoreGuards();
-  if (delivering && (!delivering.alive || delivering.settled)) { delivering = null; snap = null; }
+  if (delivering && (!delivering.alive || delivering.settled)) delivering = null;
 
   if (allSettled()) {
+    enforceFgz();
+    deliveredStone = null;
     if (stonesDelivered >= STONES_PER_END) finishEnd();
     else { screen = SCREEN_AIM; announce(`End ${Math.min(hud.end, ENDS)}. ${hud.teamFor(stonesDelivered).toUpperCase()} to deliver.`); }
   }
@@ -208,7 +219,7 @@ function phaseLabel() {
 function rackCounts() {
   let red = 0, yellow = 0;
   for (const s of stones) { if (s.team === 'red') red += 1; else yellow += 1; }
-  return { red, yellow };
+  return { red: Math.max(0, STONES_PER_TEAM - red), yellow: Math.max(0, STONES_PER_TEAM - yellow) };
 }
 
 function paintWorld() {
@@ -304,13 +315,19 @@ function depositWear(track, radius) {
   for (const p of track) addWear(p.x, p.y, radius, 1.2);
 }
 
-function seedHistory(scores) {
-  // A plausible 4-end history whose sums match the running totals.
+/** Seed an end-by-end history whose sums equal the running totals, and set hud.end past it. */
+function seedHistory(completed) {
   hud.history.length = 0;
-  hud.history.push({ end: 1, red: 1, yellow: 0 });
-  hud.history.push({ end: 2, red: 0, yellow: 2 });
-  hud.history.push({ end: 3, red: 1, yellow: 0 });
-  hud.history.push({ end: 4, red: Math.max(0, scores.red - 2), yellow: Math.max(0, scores.yellow - 2) });
+  let red = 0, yellow = 0;
+  for (const r of completed) {
+    hud.history.push({ end: r.end, red: r.red || 0, yellow: r.yellow || 0 });
+    red += r.red || 0;
+    yellow += r.yellow || 0;
+  }
+  hud.scores.red = red;
+  hud.scores.yellow = yellow;
+  hud.end = completed.length > 0 ? completed[completed.length - 1].end + 1 : 1;
+  return { red, yellow };
 }
 
 function stageShot(name) {
@@ -327,30 +344,33 @@ function stageShot(name) {
     return s;
   };
 
+  // A true Free Guard Zone guard: past the far hog (398), before the tee line (597), outside the house.
+  const GUARD_X = 440, GUARD_Y = 290;
+
   if (name === 'plan') {
     screen = SCREEN_AIM;
-    seedHistory({ red: 4, yellow: 3 });
-    hud.scores.red = 4; hud.scores.yellow = 3; hud.end = 5; hud.hammer = 'yellow';
+    seedHistory([{ end: 1, red: 1, yellow: 0 }, { end: 2, red: 0, yellow: 2 }, { end: 3, red: 1, yellow: 0 }, { end: 4, red: 0, yellow: 1 }]);
+    hud.hammer = 'yellow';
     aimX = -0.10; handle = 1; speed = 380;
     input.aimX = aimX; input.handle = handle; input.speed = speed;
     place('red', 600, 318, 1, 280, 8);
     place('yellow', 582, 352, -1, 380, -10);
     place('red', 622, 350, 1, 250, 10);
-    place('yellow', 512, 292, 1, 400, 6);   // guard in the Free Guard Zone
+    place('yellow', GUARD_X, GUARD_Y, 1, 400, 6);   // guard in the Free Guard Zone
     hud.setMessage('Plan the end: the curl preview and weight come from the physics.');
     announce('Plan the end.');
     return;
   }
   if (name === 'play') {
     screen = SCREEN_DELIVER;
-    seedHistory({ red: 4, yellow: 3 });
-    hud.scores.red = 4; hud.scores.yellow = 3; hud.end = 5; hud.hammer = 'yellow';
+    seedHistory([{ end: 1, red: 1, yellow: 0 }, { end: 2, red: 0, yellow: 2 }, { end: 3, red: 1, yellow: 0 }, { end: 4, red: 0, yellow: 1 }]);
+    hud.hammer = 'yellow';
     place('red', 604, 316, 1, 290, 8);
     place('yellow', 586, 350, -1, 390, -10);
     place('red', 622, 348, 1, 250, 10);
     place('yellow', 566, 308, -1, 420, -6);
     place('red', 640, 302, 1, 300, 10);
-    place('yellow', 512, 292, 1, 400, 6);   // guard in the Free Guard Zone
+    place('yellow', GUARD_X, GUARD_Y, 1, 400, 6);   // guard in the Free Guard Zone
     const d = createStone('red', 1, 0, 300);
     d.px = 430; d.py = 330;
     d.wearTrack = makeTrail(NEAR_HOG_X, 300, 430, 330, 12);
@@ -358,18 +378,21 @@ function stageShot(name) {
     stones.push(d);
     delivering = d;
     sweeping = true;
-    hud.setMessage('Red sweeps the last stone home: the pebble track bends the line.');
-    announce('Red sweeps the last stone home.');
+    hud.setMessage('Red sweeps the stone home around the guard: the pebble track bends the line.');
+    announce('Red sweeps the stone home around the guard.');
     return;
   }
   if (name === 'sweep') {
     screen = SCREEN_DELIVER;
-    seedHistory({ red: 3, yellow: 4 });
-    hud.scores.red = 3; hud.scores.yellow = 4; hud.end = 7; hud.hammer = 'red';
+    seedHistory([
+      { end: 1, red: 1, yellow: 0 }, { end: 2, red: 0, yellow: 2 }, { end: 3, red: 1, yellow: 0 },
+      { end: 4, red: 0, yellow: 1 }, { end: 5, red: 1, yellow: 0 }, { end: 6, red: 0, yellow: 1 },
+    ]);
+    hud.hammer = 'red';
     place('red', 600, 322, -1, 280, 8);
     place('yellow', 616, 350, 1, 380, -9);
     place('red', 574, 300, 1, 250, 7);
-    place('yellow', 512, 292, -1, 400, -6);   // guard
+    place('yellow', GUARD_X, GUARD_Y, -1, 400, -6);   // guard
     const d = createStone('yellow', -1, 0, 350);
     d.px = 470; d.py = 350;
     d.wearTrack = makeTrail(NEAR_HOG_X, 350, 470, 350, -14);
@@ -383,14 +406,30 @@ function stageShot(name) {
   }
   if (name === 'end') {
     screen = SCREEN_ENDSCORE;
-    seedHistory({ red: 4, yellow: 2 });
-    hud.scores.red = 4; hud.scores.yellow = 2; hud.end = 5; hud.hammer = 'yellow';
+    seedHistory([
+      { end: 1, red: 1, yellow: 0 }, { end: 2, red: 0, yellow: 2 }, { end: 3, red: 0, yellow: 0 },
+      { end: 4, red: 1, yellow: 0 }, { end: 5, red: 2, yellow: 0 },
+    ]);
+    hud.end = 5;              // show END 5 / 16 alongside the END 5 COMPLETE banner
+    hud.hammer = 'yellow';
     const r1 = place('red', 600, 322, 1, 290, 8);
     const r2 = place('red', 580, 342, -1, 390, -7);
     place('yellow', 622, 346, 1, 250, 8);
     place('yellow', 646, 310, -1, 420, -8);
     place('red', 636, 316, 1, 300, 9);
     place('yellow', 556, 360, -1, 400, -6);
+    place('red', 612, 300, 1, 260, 9);
+    place('red', 566, 330, -1, 340, -7);
+    place('yellow', GUARD_X, GUARD_Y, 1, 400, 6);
+    // Fill the remaining deliveries with stones that were taken out (out of play, not drawn).
+    const dead = (team) => {
+      const s = createStone(team, 1, 0, 330);
+      s.px = 700; s.py = 330; s.settled = true; s.alive = false;
+      stones.push(s);
+      hud.registerStone(s);
+    };
+    for (let i = 0; i < 3; i++) dead('red');     // 8 red delivered in all
+    for (let i = 0; i < 4; i++) dead('yellow');  // 8 yellow delivered in all
     lastResult = { winner: 'red', points: 2, scores: { red: 4, yellow: 2 }, hammer: 'yellow', end: 5, scored: [r1, r2] };
     hud.setMessage('End 5 complete - Red scores 2 (scoring stones numbered). Hammer to Yellow.');
     announce('End 5 complete.');

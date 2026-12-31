@@ -74,11 +74,15 @@ function drawBoards() {
   ctx.strokeStyle = '#6f4f34';
   ctx.lineWidth = 2;
   ctx.strokeRect(SHEET.x0 - 10, SHEET.y0 - 10, SHEET_W + 20, SHEET_H + 20);
-  // Board-cap text on the top board.
-  ctx.fillStyle = '#f1dcc0';
+  // Rink name sits just inside the top edge of the ice (below the HUD bar, never under it).
+  ctx.fillStyle = 'rgba(16,22,43,0.72)';
+  const label = 'LAST STONE RINK  ·  PEBBLE MEMORY';
   ctx.font = 'bold 11px system-ui, sans-serif';
+  const tw = ctx.measureText(label).width;
+  ctx.fillRect(SHEET.x0 + SHEET_W / 2 - tw / 2 - 8, SHEET.y0 + 6, tw + 16, 18);
+  ctx.fillStyle = '#f1dcc0';
   ctx.textAlign = 'center';
-  ctx.fillText('L A S T   S T O N E   R I N K   ·   P E B B L E   M E M O R Y', SHEET.x0 + SHEET_W / 2, SHEET.y0 - 14);
+  ctx.fillText(label, SHEET.x0 + SHEET_W / 2, SHEET.y0 + 19);
   ctx.textAlign = 'left';
 }
 
@@ -330,8 +334,13 @@ export function drawAim(startY, handle, speed, showMeter) {
     ctx.fillStyle = '#1c2a44';
     ctx.font = 'bold 10px system-ui, sans-serif';
     ctx.fillText('WEIGHT', bx, by + 88);
-    ctx.fillStyle = 'rgba(40,60,90,0.8)';
-    ctx.fillText(speed > 470 ? 'TAKE-OUT' : speed > 390 ? 'DRAW' : 'GUARD', bx, by - 4);
+    // Weight label comes from the simulated result, not a fixed threshold.
+    let label;
+    if (!sim.alive) label = 'TAKE-OUT';
+    else if (Math.hypot(sim.px - HOUSE_X, sim.py - HOUSE_Y) <= HOUSE_RADIUS + STONE_RADIUS) label = 'DRAW';
+    else label = 'GUARD';
+    ctx.fillStyle = 'rgba(40,60,90,0.85)';
+    ctx.fillText(label, bx, by - 4);
     ctx.fillStyle = handle > 0 ? '#2f6fd6' : '#d63a2f';
     ctx.fillText(handle > 0 ? 'CURL DOWN' : 'CURL UP', bx + 22, by + 12);
   }
@@ -390,10 +399,10 @@ export function drawBrush(x, y, active) {
 
 /* ---------- broadcast panels ---------- */
 
-/** House cam: magnified house with in-house stones labelled by distance to the button (m). */
+/** House cam: zoomed house on the left with a ranked distance list beside it (no overlapping labels). */
 export function drawHouseCam(stones) {
   const px = PANEL_X, py = 56, w = 198, h = 198;
-  ctx.fillStyle = 'rgba(16,22,43,0.95)';
+  ctx.fillStyle = 'rgba(16,22,43,0.97)';
   ctx.fillRect(px, py, w, h);
   ctx.strokeStyle = '#3d4a6b';
   ctx.lineWidth = 2;
@@ -402,12 +411,13 @@ export function drawHouseCam(stones) {
   ctx.font = 'bold 11px system-ui, sans-serif';
   ctx.fillText('HOUSE CAM', px + 8, py + 15);
   ctx.fillStyle = '#9fb3d1';
-  ctx.font = '10px system-ui, sans-serif';
-  ctx.fillText('distance to button (m)', px + 8, py + 28);
+  ctx.font = '9px system-ui, sans-serif';
+  ctx.fillText('ranked · distance to button (m)', px + 8, py + 27);
 
-  const cx = px + w / 2;
-  const cy = py + 28 + (h - 36) / 2;
-  const k = 0.96;
+  // Zoomed house: one scale k for both the rings and the stones.
+  const cx = px + 64;
+  const cy = py + 106;
+  const k = 0.68;
   drawHouseRings(cx, cy, k, false);
 
   const inHouseList = [];
@@ -415,28 +425,44 @@ export function drawHouseCam(stones) {
     if (!s.alive) continue;
     if (Math.hypot(s.px - HOUSE_X, s.py - HOUSE_Y) > HOUSE_RADIUS + STONE_RADIUS) continue;
     inHouseList.push(s);
+  }
+  inHouseList.sort((a, b) => Math.hypot(a.px - HOUSE_X, a.py - HOUSE_Y) - Math.hypot(b.px - HOUSE_X, b.py - HOUSE_Y));
+
+  for (const s of inHouseList) {
     const dx = (s.px - HOUSE_X) * k;
     const dy = (s.py - HOUSE_Y) * k;
     ctx.beginPath();
     ctx.fillStyle = TEAM_COLOUR[s.team];
-    ctx.arc(cx + dx, cy + dy, STONE_RADIUS * k * 0.8, 0, Math.PI * 2);
+    ctx.arc(cx + dx, cy + dy, STONE_RADIUS * k, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = TEAM_DARK[s.team];
     ctx.lineWidth = 1.5;
     ctx.stroke();
   }
-  // Distance labels, sorted nearest first.
-  inHouseList.sort((a, b) => Math.hypot(a.px - HOUSE_X, a.py - HOUSE_Y) - Math.hypot(b.px - HOUSE_X, b.py - HOUSE_Y));
-  ctx.font = 'bold 9px system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  inHouseList.slice(0, 6).forEach((s, i) => {
-    const d = Math.hypot(s.px - HOUSE_X, s.py - HOUSE_Y);
-    const metres = (d / HOUSE_RADIUS) * 1.83;
-    const dx = (s.px - HOUSE_X) * k;
-    const dy = (s.py - HOUSE_Y) * k;
-    ctx.fillStyle = '#ffd166';
-    ctx.fillText(`${i + 1}·${s.team[0].toUpperCase()} ${metres.toFixed(1)}m`, cx + dx, cy + dy - 13);
-  });
+
+  // Ranked sidebar list with a coloured pill per entry.
+  const lx = px + 134;
+  let ly = py + 42;
+  if (inHouseList.length === 0) {
+    ctx.fillStyle = '#9fb3d1';
+    ctx.font = '10px system-ui, sans-serif';
+    ctx.fillText('house empty', lx, ly);
+  } else {
+    inHouseList.slice(0, 8).forEach((s, i) => {
+      const d = Math.hypot(s.px - HOUSE_X, s.py - HOUSE_Y);
+      const metres = (d / HOUSE_RADIUS) * 1.83;
+      ctx.fillStyle = i === 0 ? 'rgba(255,209,102,0.22)' : 'rgba(255,255,255,0.06)';
+      ctx.fillRect(lx - 3, ly - 10, 58, 14);
+      ctx.fillStyle = TEAM_COLOUR[s.team];
+      ctx.beginPath();
+      ctx.arc(lx + 5, ly - 3, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#e8eef7';
+      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.fillText(`${i + 1} ${s.team[0].toUpperCase()} ${metres.toFixed(1)}`, lx + 13, ly);
+      ly += 16;
+    });
+  }
   ctx.textAlign = 'left';
 }
 
@@ -486,10 +512,10 @@ export function drawEndScoreboard(history, currentEnd) {
   });
 }
 
-/** Stone rack: 8 stones per team, filled = delivered, hollow = still to throw. */
-export function drawRack(redDelivered, yellowDelivered) {
+/** Stone rack: 8 stones per team; filled = still to throw (left), hollow = already delivered. */
+export function drawRack(redRemaining, yellowRemaining) {
   const px = PANEL_X, py = 480, w = 198, h = 120;
-  ctx.fillStyle = 'rgba(16,22,43,0.95)';
+  ctx.fillStyle = 'rgba(16,22,43,0.97)';
   ctx.fillRect(px, py, w, h);
   ctx.strokeStyle = '#3d4a6b';
   ctx.lineWidth = 2;
@@ -499,8 +525,8 @@ export function drawRack(redDelivered, yellowDelivered) {
   ctx.fillText('STONES LEFT · 8 EACH', px + 8, py + 15);
 
   const rows = [
-    { label: 'RED', team: 'red', delivered: redDelivered, y: py + 46 },
-    { label: 'YELLOW', team: 'yellow', delivered: yellowDelivered, y: py + 86 },
+    { label: 'RED', team: 'red', remaining: redRemaining, y: py + 46 },
+    { label: 'YELLOW', team: 'yellow', remaining: yellowRemaining, y: py + 86 },
   ];
   for (const row of rows) {
     ctx.fillStyle = TEAM_COLOUR[row.team];
@@ -510,7 +536,7 @@ export function drawRack(redDelivered, yellowDelivered) {
       const cx = px + 20 + i * 22;
       const cy = row.y;
       ctx.beginPath();
-      if (i < row.delivered) {
+      if (i < row.remaining) {
         ctx.fillStyle = TEAM_COLOUR[row.team];
         ctx.arc(cx, cy, 7, 0, Math.PI * 2);
         ctx.fill();
@@ -528,8 +554,8 @@ export function drawRack(redDelivered, yellowDelivered) {
 /* ---------- HUD, banner, overlays ---------- */
 
 export function drawHud(end, hammer, scores, message, totals, phaseLabel) {
-  // Top bar.
-  ctx.fillStyle = 'rgba(16,22,43,0.94)';
+  // Top bar (opaque so no sheet art bleeds through).
+  ctx.fillStyle = '#10162b';
   ctx.fillRect(0, 0, CANVAS_W, 50);
   ctx.fillStyle = '#f4e6d4';
   ctx.font = 'bold 19px system-ui, sans-serif';
@@ -612,32 +638,37 @@ export function drawHud(end, hammer, scores, message, totals, phaseLabel) {
 /** Opaque end-score banner over the sheet. */
 export function drawEndBanner(result) {
   if (!result) return;
-  const cx = 320;
-  const cy = 300;
+  // Kept fully left of the house so the numbered scoring stones stay visible.
+  const cx = 245;
+  const cy = 320;
+  const hw = 180;
   ctx.fillStyle = '#10162b';
-  ctx.fillRect(cx - 270, cy - 68, 540, 136);
+  ctx.fillRect(cx - hw, cy - 70, hw * 2, 140);
   ctx.strokeStyle = '#ffd166';
   ctx.lineWidth = 3;
-  ctx.strokeRect(cx - 270, cy - 68, 540, 136);
+  ctx.strokeRect(cx - hw, cy - 70, hw * 2, 140);
 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ffd166';
-  ctx.font = 'bold 14px system-ui, sans-serif';
-  ctx.fillText(`END ${result.end} COMPLETE`, cx, cy - 38);
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.fillText(`END ${result.end} COMPLETE`, cx, cy - 40);
   ctx.fillStyle = '#e8eef7';
-  ctx.font = 'bold 30px system-ui, sans-serif';
+  ctx.font = 'bold 26px system-ui, sans-serif';
   if (result.winner) {
-    ctx.fillText(`${result.winner.toUpperCase()} +${result.points}`, cx, cy + 2);
+    ctx.fillText(`${result.winner.toUpperCase()} +${result.points}`, cx, cy - 4);
     ctx.fillStyle = '#9fb3d1';
-    ctx.font = 'bold 14px system-ui, sans-serif';
-    ctx.fillText(`TOTAL  RED ${result.scores.red} - ${result.scores.yellow} YELLOW`, cx, cy + 32);
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.fillText(`TOTAL  RED ${result.scores.red} - ${result.scores.yellow} YELLOW`, cx, cy + 26);
     ctx.fillStyle = '#ffd166';
-    ctx.fillText(`HAMMER TO ${result.hammer.toUpperCase()}  ·  SCORING STONES NUMBERED`, cx, cy + 54);
-  } else {
-    ctx.fillText('BLANK END', cx, cy + 2);
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.fillText(`HAMMER TO ${result.hammer.toUpperCase()}`, cx, cy + 46);
     ctx.fillStyle = '#9fb3d1';
-    ctx.font = 'bold 14px system-ui, sans-serif';
-    ctx.fillText(`TOTAL  RED ${result.scores.red} - ${result.scores.yellow} YELLOW`, cx, cy + 32);
+    ctx.fillText('SCORING STONES NUMBERED →', cx, cy + 62);
+  } else {
+    ctx.fillText('BLANK END', cx, cy - 4);
+    ctx.fillStyle = '#9fb3d1';
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    ctx.fillText(`TOTAL  RED ${result.scores.red} - ${result.scores.yellow} YELLOW`, cx, cy + 26);
   }
   ctx.textAlign = 'left';
 }
