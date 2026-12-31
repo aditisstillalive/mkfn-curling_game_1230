@@ -1,30 +1,32 @@
 // The sheet: pixel-space geometry of the curling ice (button, house, hog and tee lines,
-// hack) and the pebble memory - a wear grid the player's own stones leave behind. Every
-// stone that travels compresses the pebble a little; later stones curl into the worn
-// tracks, so the sheet remembers every shot. That is the game's one visible, physical
-// twist: the ice changes under your feet.
+// back line, hack) and the pebble memory - a wear grid the player's own stones leave
+// behind. Every stone that travels compresses the pebble a little; later stones curl into
+// the worn tracks, so the sheet remembers every shot. That is the game's one visible,
+// physical twist: the ice changes under your feet.
 //
 // All coordinates are canvas pixels. The sheet runs horizontally: the player's hack is at
-// the left (x = HACK_X), the active house is at the right (x = HOUSE_X), and the across-
-// sheet axis is y (CENTRE_Y at the middle). A full-width horizontal sheet fills the frame.
+// the left (HACK_X), the active house is at the right (HOUSE_X), and the across-sheet axis
+// is y (CENTRE_Y at the middle). The right-hand column of the canvas is reserved for the
+// broadcast panels (house cam, end-by-end scoreboard, stone rack).
 
 export const CANVAS_W = 960;
 export const CANVAS_H = 720;
 
-// Playable sheet rectangle (between the boards).
-export const SHEET = { x0: 24, y0: 56, x1: 936, y1: 600 };
-export const SHEET_W = SHEET.x1 - SHEET.x0;   // 912
+// Playable sheet rectangle (between the boards). Right column starts at PANEL_X.
+export const SHEET = { x0: 16, y0: 56, x1: 742, y1: 600 };
+export const SHEET_W = SHEET.x1 - SHEET.x0;   // 726
 export const SHEET_H = SHEET.y1 - SHEET.y0;   // 544
 export const CENTRE_Y = (SHEET.y0 + SHEET.y1) / 2; // 328
+export const PANEL_X = 750;                   // right broadcast column x
 
-export const HACK_X = SHEET.x0;                    // 24
-export const NEAR_HOG_X = SHEET.x0 + 0.10 * SHEET_W;  // 115
-export const FAR_HOG_X = SHEET.x0 + 0.64 * SHEET_W;   // 607  (before the house)
-export const BACK_LINE_X = SHEET.x0 + 0.985 * SHEET_W; // 922
-
-export const HOUSE_X = SHEET.x0 + 0.80 * SHEET_W;  // 753.6
-export const HOUSE_Y = CENTRE_Y;                   // 328
-export const HOUSE_RADIUS = 82;                    // 12-foot ring
+export const HACK_X = SHEET.x0;                      // 16
+export const NEAR_HOG_X = SHEET.x0 + 0.10 * SHEET_W; // 89
+export const FAR_HOG_X = SHEET.x0 + 0.64 * SHEET_W;  // 481
+export const HOUSE_X = SHEET.x0 + 0.80 * SHEET_W;    // 597
+export const HOUSE_Y = CENTRE_Y;                     // 328
+export const HOUSE_RADIUS = 82;                      // 12-foot ring
+// Back line is tangent to the back of the house (outer edge of the 12-foot ring).
+export const BACK_LINE_X = HOUSE_X + HOUSE_RADIUS;   // 679
 export const EIGHT_FOOT_RADIUS = 55;
 export const FOUR_FOOT_RADIUS = 30;
 export const BUTTON_RADIUS = 10;
@@ -38,23 +40,24 @@ export const WEAR_COLS = 46;
 export const WEAR_ROWS = 34;
 const wear = new Float32Array(WEAR_COLS * WEAR_ROWS);
 
-/** Record a little wear where a stone has passed at (px, py), with the given radius and strength. */
+/** Record wear where a stone has passed at (px, py) with a radial kernel (several cells wide). */
 export function addWear(px, py, radius, strength) {
-  const cx = Math.floor(((px - SHEET.x0) / SHEET_W) * (WEAR_COLS - 1));
-  const cy = Math.floor(((py - SHEET.y0) / SHEET_H) * (WEAR_ROWS - 1));
-  if (cx < 0 || cx >= WEAR_COLS || cy < 0 || cy >= WEAR_ROWS) return;
-  const rCells = Math.max(1, Math.round((radius / SHEET_W) * WEAR_COLS));
-  const s = strength * 0.08;
+  const cx = ((px - SHEET.x0) / SHEET_W) * (WEAR_COLS - 1);
+  const cy = ((py - SHEET.y0) / SHEET_H) * (WEAR_ROWS - 1);
+  const rCells = Math.max(2, Math.ceil((radius / SHEET_W) * WEAR_COLS * 1.5));
+  const s = strength * 0.10;
+  const x0 = Math.round(cx); const y0 = Math.round(cy);
   for (let dy = -rCells; dy <= rCells; dy++) {
-    const oy = cy + dy;
+    const oy = y0 + dy;
     if (oy < 0 || oy >= WEAR_ROWS) continue;
     for (let dx = -rCells; dx <= rCells; dx++) {
-      const ox = cx + dx;
+      const ox = x0 + dx;
       if (ox < 0 || ox >= WEAR_COLS) continue;
       const d = Math.sqrt(dx * dx + dy * dy);
       if (d <= rCells) {
+        const fall = 1 - (d / rCells) * (d / rCells);
         const i = oy * WEAR_COLS + ox;
-        wear[i] = Math.min(1, wear[i] + s * (1 - d / rCells));
+        wear[i] = Math.min(1, wear[i] + s * fall);
       }
     }
   }
@@ -77,6 +80,11 @@ export function wearAt(px, py) {
     wear[i01] * (1 - fx) * fy +
     wear[i11] * fx * fy
   );
+}
+
+/** Clear the pebble memory (fresh ice for a new end or match). */
+export function clearWear() {
+  wear.fill(0);
 }
 
 export { wear };

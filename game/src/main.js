@@ -4,11 +4,12 @@
 // ?seed=N fixes the opponent's shot pattern. ?shot=play|sweep|end|plan (with &seed=N) stages
 // that scene, paints it twice and sets window.__shotReady for a screenshot.
 // window.__game.simEnd() simulates the rest of the current end deterministically (testing).
-import { wear, addWear, CENTRE_Y, AIM_HALF, NEAR_HOG_X, HOUSE_X, HOUSE_Y, HOUSE_RADIUS,
-  STONE_RADIUS, SHEET } from './ice.js';
-import { createStone, stepStone, resolveCollision, MIN_SPEED, MAX_SHOT_SPEED } from './physics.js';
+import { wear, clearWear, addWear, CENTRE_Y, AIM_HALF, NEAR_HOG_X, HOUSE_X, HOUSE_Y,
+  HOUSE_RADIUS, STONE_RADIUS, FAR_HOG_X } from './ice.js';
+import { createStone, stepStone, resolveCollision, isFreeGuard, MIN_SPEED, MAX_SHOT_SPEED } from './physics.js';
 import { createInput } from './input.js';
-import { createRenderer, drawStones, drawAim, drawBrush, drawHud, drawWearMap, drawBrushTrail, drawEndBanner } from './render.js';
+import { createRenderer, drawStones, drawAim, drawBrush, drawHud, drawWearMap, drawGroove,
+  drawEndBanner, drawTitleOverlay, drawGameOverOverlay, drawHouseCam, drawEndScoreboard, drawRack } from './render.js';
 import { createHud } from './hud.js';
 import { createOpponent } from './ai.js';
 
@@ -16,6 +17,7 @@ const STONES_PER_TEAM = 8;
 const STONES_PER_END = STONES_PER_TEAM * 2;   // 16 stones per end (8 each)
 const ENDS = 16;
 const TOTAL_STONES = ENDS * STONES_PER_END;   // 256 stones in a match
+const FREE_GUARD_STONES = 5;                  // first five stones: no taking out a guard
 const STEP = 1 / 60;
 const MAX_FRAME = 0.25;
 
@@ -48,10 +50,11 @@ let stonesDelivered = 0;     // this end, 0 .. STONES_PER_END
 let delivering = null;
 let aimX = 0;
 let handle = 1;
-let speed = 480;             // px/s delivery weight
+let speed = 370;             // px/s delivery weight
 let sweeping = false;
 let aiTimer = 0;
 let lastResult = null;
+let snap = null;             // FGZ snapshot for the current delivery
 
 function announce(message) { status.textContent = message; }
 
@@ -59,16 +62,16 @@ function resetGame() {
   stones = [];
   stonesDelivered = 0;
   delivering = null;
-  aimX = 0; handle = 1; speed = 480;
+  aimX = 0; handle = 1; speed = 370;
   sweeping = false;
   aiTimer = 0;
   lastResult = null;
-  hud.end = 1;
-  hud.hammer = 'red';
-  hud.scores.red = 0;
-  hud.scores.yellow = 0;
+  snap = null;
+  clearWear();
+  hud.reset();
+  input.aimX = 0; input.handle = 1; input.speed = 370;
   screen = SCREEN_TITLE;
-  announce('Last Stone. Red has hammer in end 1. Aim with arrows, set turn with Z/X, weight with up/down, deliver with Enter, sweep with Space.');
+  announce('Last Stone. Red has hammer in end 1. Aim with Up/Down, weight with Left/Right, turn with Z/X, deliver with Enter, sweep with Space.');
 }
 
 function startEnd() {
@@ -78,8 +81,10 @@ function startEnd() {
   sweeping = false;
   aiTimer = 0;
   lastResult = null;
+  snap = null;
+  hud.startEnd();
   screen = SCREEN_AIM;
-  announce(`End ${hud.end}. ${hud.hammer.toUpperCase()} has hammer; ${otherTeam(hud.hammer).toUpperCase()} throws first. Aim and deliver.`);
+  announce(`End ${Math.min(hud.end, ENDS)}. ${hud.hammer.toUpperCase()} has hammer; ${otherTeam(hud.hammer).toUpperCase()} throws first. Aim and deliver.`);
 }
 
 function otherTeam(team) { return team === 'red' ? 'yellow' : 'red'; }
@@ -93,12 +98,20 @@ function deliverCurrent() {
   const team = hud.teamFor(stonesDelivered);
   const startY = CENTRE_Y + aimX * AIM_HALF;
   const stone = createStone(team, handle, speed, startY);
+  stone.delivered = true;
   stones.push(stone);
   hud.registerStone(stone);       // every delivered stone is registered for scoring
   delivering = stone;
   stonesDelivered += 1;
   screen = SCREEN_DELIVER;
   sweeping = false;
+  // Free Guard Zone: snapshot opponent guards for protection during the first five stones.
+  snap = null;
+  if (stonesDelivered <= FREE_GUARD_STONES) {
+    snap = stones
+      .filter((s) => s.alive && s !== stone && s.team !== team && isFreeGuard(s))
+      .map((s) => ({ s, px: s.px, py: s.py, settled: s.settled }));
+  }
   announce(`${team.toUpperCase()} delivers stone ${stonesDelivered} of ${STONES_PER_END} (turn ${handle > 0 ? 'down' : 'up'}).`);
 }
 
@@ -135,12 +148,24 @@ function handleActions() {
     return;
   }
   if (screen === SCREEN_AIM) {
-    // Player input drives aim, handle and weight.
     aimX = input.aimX;
     handle = input.handle;
     speed = input.speed;
     if (deliver && !isAiTurn()) deliverCurrent();
     return;
+  }
+}
+
+/** Free Guard Zone: restore any opponent guard knocked out of the FGZ or out of play. */
+function restoreGuards() {
+  if (!snap) return;
+  for (const g of snap) {
+    if (!g.s.alive || !isFreeGuard(g.s)) {
+      g.s.alive = true;
+      g.s.px = g.px; g.s.py = g.py;
+      g.s.vx = 0; g.s.vy = 0;
+      g.s.settled = g.settled;
+    }
   }
 }
 
@@ -150,54 +175,80 @@ function step() {
   // Advance every moving stone and resolve collisions every step.
   for (const s of stones) {
     if (!s.alive || s.settled) continue;
-    stepStone(s, STEP, sweeping && s === delivering);
+    stepStone(s, STEP, sweeping && s === delivering, s === delivering);
   }
   for (let i = 0; i < stones.length; i++) {
     for (let j = i + 1; j < stones.length; j++) {
       resolveCollision(stones[i], stones[j]);
     }
   }
-  if (delivering && (!delivering.alive || delivering.settled)) delivering = null;
+  restoreGuards();
+  if (delivering && (!delivering.alive || delivering.settled)) { delivering = null; snap = null; }
 
   if (allSettled()) {
     if (stonesDelivered >= STONES_PER_END) finishEnd();
-    else { screen = SCREEN_AIM; announce(`End ${hud.end}. ${hud.teamFor(stonesDelivered).toUpperCase()} to deliver.`); }
+    else { screen = SCREEN_AIM; announce(`End ${Math.min(hud.end, ENDS)}. ${hud.teamFor(stonesDelivered).toUpperCase()} to deliver.`); }
   }
 }
 
 function totalsLine() {
   let tracks = 0;
   for (let i = 0; i < wear.length; i++) if (wear[i] > 0.02) tracks += 1;
-  return `END ${hud.end}/16  ·  HAMMER ${hud.hammer.toUpperCase()}  ·  16 STONES/END (8/TEAM)  ·  256 STONES  ·  PEBBLE TRACKS ${tracks}  ·  16 ENDS`;
+  return `END ${Math.min(hud.end, ENDS)}/16  ·  HAMMER ${hud.hammer.toUpperCase()}  ·  ${STONES_PER_END} STONES/END (${STONES_PER_TEAM}/TEAM)  ·  ${TOTAL_STONES} STONES  ·  PEBBLE TRACKS ${tracks}  ·  ${ENDS} ENDS  ·  FREE GUARD ZONE: FIRST 5`;
 }
 
 function phaseLabel() {
-  if (screen === SCREEN_AIM) return isAiTurn() ? 'YELLOW TO DELIVER' : 'AIM:  <- -> aim   ^ v weight   Z/X turn   ENTER deliver   SPACE sweep';
-  if (screen === SCREEN_DELIVER) return 'SWEEP: hold SPACE or mouse to bend the line';
+  if (screen === SCREEN_AIM) return isAiTurn() ? 'YELLOW TO DELIVER' : 'AIM: UP/DOWN aim · LEFT/RIGHT weight · Z/X turn · ENTER deliver · SPACE sweep';
+  if (screen === SCREEN_DELIVER) return 'SWEEP: hold SPACE or mouse to straighten the run';
   if (screen === SCREEN_ENDSCORE) return 'ENTER to start the next end';
   if (screen === SCREEN_TITLE) return 'ENTER to start';
   return '';
 }
 
+function rackCounts() {
+  let red = 0, yellow = 0;
+  for (const s of stones) { if (s.team === 'red') red += 1; else yellow += 1; }
+  return { red, yellow };
+}
+
 function paintWorld() {
   renderer.draw();
   drawWearMap(wear);
+  // Clean grooves for the stones' paths.
   for (const s of stones) {
-    if (s.alive && s.wearTrack && s.wearTrack.length > 1) drawBrushTrail(s.wearTrack, s.team);
+    if (s.alive && s.wearTrack && s.wearTrack.length > 1) drawGroove(s.wearTrack, s.team);
   }
-  if (screen === SCREEN_AIM) {
+  // Physics-based aim preview only while aiming.
+  if (screen === SCREEN_AIM && !isAiTurn()) {
     const startY = CENTRE_Y + aimX * AIM_HALF;
-    drawAim(NEAR_HOG_X, startY, speed, handle, !isAiTurn());
-  } else if (delivering && delivering.alive) {
-    drawAim(delivering.px, delivering.py, speed, handle, false);
+    drawAim(startY, handle, speed, true);
+    // Preview stone at the delivery point.
+    ctx_previewStone(startY, hud.teamFor(stonesDelivered));
   }
-  // Sweeping brush is drawn ahead of the moving stone.
+  // Sweeping broom is drawn ahead of the moving stone.
   if (sweeping && delivering && delivering.alive) {
-    drawBrush(delivering.px + 30, delivering.py, true);
+    drawBrush(delivering.px + 36, delivering.py, true);
   }
-  drawStones(stones);
+  // Scoring stones are numbered and highlighted in the end-score screen.
+  const scoredSet = (screen === SCREEN_ENDSCORE && lastResult && lastResult.scored) ? new Set(lastResult.scored) : null;
+  drawStones(stones, scoredSet);
   if (screen === SCREEN_ENDSCORE) drawEndBanner(lastResult);
+
+  // Broadcast panels.
+  drawHouseCam(stones);
+  drawEndScoreboard(hud.history, Math.min(hud.end, ENDS));
+  const rc = rackCounts();
+  drawRack(rc.red, rc.yellow);
+
   drawHud(hud.end, hud.hammer, hud.scores, hud.message || (screen === SCREEN_ENDSCORE && lastResult ? lastResult.message : ''), totalsLine(), phaseLabel());
+  if (screen === SCREEN_TITLE) drawTitleOverlay();
+  if (screen === SCREEN_GAMEOVER) drawGameOverOverlay(hud.scores);
+}
+
+/** Small ghost stone at the delivery point while aiming. */
+function ctx_previewStone(startY, team) {
+  const s = { px: NEAR_HOG_X, py: startY, radius: STONE_RADIUS, team, handle, spin: 0, alive: true };
+  drawStones([s], null);
 }
 
 function frame(now) {
@@ -236,7 +287,7 @@ function runShot(name) {
   requestAnimationFrame(paint);
 }
 
-/** Build a curved trail (pixel points) bowing by `curlPx` across the sheet. */
+/** Curved trail (pixel points) from (x0,y0) to (x1,y1) bowing by curlPx. */
 function makeTrail(x0, y0, x1, y1, curlPx) {
   const pts = [];
   const n = 30;
@@ -253,15 +304,24 @@ function depositWear(track, radius) {
   for (const p of track) addWear(p.x, p.y, radius, 1.2);
 }
 
+function seedHistory(scores) {
+  // A plausible 4-end history whose sums match the running totals.
+  hud.history.length = 0;
+  hud.history.push({ end: 1, red: 1, yellow: 0 });
+  hud.history.push({ end: 2, red: 0, yellow: 2 });
+  hud.history.push({ end: 3, red: 1, yellow: 0 });
+  hud.history.push({ end: 4, red: Math.max(0, scores.red - 2), yellow: Math.max(0, scores.yellow - 2) });
+}
+
 function stageShot(name) {
   resetGame();
-  for (let i = 0; i < wear.length; i++) wear[i] = 0;
+  clearWear();
 
-  const place = (team, px, py, handleDir, trail) => {
+  const place = (team, px, py, handleDir, startY, curlPx) => {
     const s = createStone(team, handleDir, 0, py);
     s.px = px; s.py = py; s.settled = true; s.alive = true;
-    s.wearTrack = trail || [];
-    if (trail) depositWear(trail, s.radius * 1.5);
+    s.wearTrack = startY != null ? makeTrail(NEAR_HOG_X, startY, px, py, curlPx || 0) : [];
+    if (s.wearTrack.length) depositWear(s.wearTrack, s.radius * 1.5);
     stones.push(s);
     hud.registerStone(s);
     return s;
@@ -269,59 +329,71 @@ function stageShot(name) {
 
   if (name === 'plan') {
     screen = SCREEN_AIM;
-    place('red', 760, 316, 1, makeTrail(NEAR_HOG_X, 328, 760, 316, 8));
-    place('yellow', 730, 356, -1, makeTrail(NEAR_HOG_X, 328, 730, 356, -8));
-    place('red', 790, 350, 1, makeTrail(NEAR_HOG_X, 328, 790, 350, 6));
-    aimX = -0.05; handle = 1; speed = 480;
+    seedHistory({ red: 4, yellow: 3 });
     hud.scores.red = 4; hud.scores.yellow = 3; hud.end = 5; hud.hammer = 'yellow';
-    announce('Plan the end: aim, set turn (Z/X), set weight (up/down), deliver (Enter).');
+    aimX = -0.10; handle = 1; speed = 380;
+    input.aimX = aimX; input.handle = handle; input.speed = speed;
+    place('red', 600, 318, 1, 280, 8);
+    place('yellow', 582, 352, -1, 380, -10);
+    place('red', 622, 350, 1, 250, 10);
+    place('yellow', 512, 292, 1, 400, 6);   // guard in the Free Guard Zone
+    hud.setMessage('Plan the end: the curl preview and weight come from the physics.');
+    announce('Plan the end.');
     return;
   }
   if (name === 'play') {
     screen = SCREEN_DELIVER;
-    place('red', 760, 318, 1, makeTrail(NEAR_HOG_X, 328, 760, 318, 8));
-    place('yellow', 742, 348, -1, makeTrail(NEAR_HOG_X, 328, 742, 348, -10));
-    place('red', 786, 344, 1, makeTrail(NEAR_HOG_X, 328, 786, 344, 9));
-    place('yellow', 722, 310, 1, makeTrail(NEAR_HOG_X, 328, 722, 310, -6));
-    place('red', 806, 300, -1, makeTrail(NEAR_HOG_X, 328, 806, 300, 10));
-    const d = createStone('red', 1, 0, 330);
-    d.px = 520; d.py = 330;
-    d.wearTrack = makeTrail(NEAR_HOG_X, 328, 520, 330, 12);
+    seedHistory({ red: 4, yellow: 3 });
+    hud.scores.red = 4; hud.scores.yellow = 3; hud.end = 5; hud.hammer = 'yellow';
+    place('red', 604, 316, 1, 290, 8);
+    place('yellow', 586, 350, -1, 390, -10);
+    place('red', 622, 348, 1, 250, 10);
+    place('yellow', 566, 308, -1, 420, -6);
+    place('red', 640, 302, 1, 300, 10);
+    place('yellow', 512, 292, 1, 400, 6);   // guard in the Free Guard Zone
+    const d = createStone('red', 1, 0, 300);
+    d.px = 430; d.py = 330;
+    d.wearTrack = makeTrail(NEAR_HOG_X, 300, 430, 330, 12);
     depositWear(d.wearTrack, d.radius * 1.5);
     stones.push(d);
     delivering = d;
     sweeping = true;
-    hud.scores.red = 4; hud.scores.yellow = 3; hud.end = 5; hud.hammer = 'yellow';
-    announce('Red sweeps the last stone home - pebble memory bends the line.');
+    hud.setMessage('Red sweeps the last stone home: the pebble track bends the line.');
+    announce('Red sweeps the last stone home.');
     return;
   }
   if (name === 'sweep') {
     screen = SCREEN_DELIVER;
-    place('red', 756, 322, -1, makeTrail(NEAR_HOG_X, 328, 756, 322, 8));
-    place('yellow', 772, 350, 1, makeTrail(NEAR_HOG_X, 328, 772, 350, -9));
-    place('red', 730, 300, 1, makeTrail(NEAR_HOG_X, 328, 730, 300, 7));
+    seedHistory({ red: 3, yellow: 4 });
+    hud.scores.red = 3; hud.scores.yellow = 4; hud.end = 7; hud.hammer = 'red';
+    place('red', 600, 322, -1, 280, 8);
+    place('yellow', 616, 350, 1, 380, -9);
+    place('red', 574, 300, 1, 250, 7);
+    place('yellow', 512, 292, -1, 400, -6);   // guard
     const d = createStone('yellow', -1, 0, 350);
-    d.px = 600; d.py = 350;
-    d.wearTrack = makeTrail(NEAR_HOG_X, 328, 600, 350, -14);
+    d.px = 470; d.py = 350;
+    d.wearTrack = makeTrail(NEAR_HOG_X, 350, 470, 350, -14);
     depositWear(d.wearTrack, d.radius * 1.5);
     stones.push(d);
     delivering = d;
     sweeping = true;
-    hud.scores.red = 3; hud.scores.yellow = 4; hud.end = 7; hud.hammer = 'red';
-    announce('Yellow sweeps hard: the run straightens and carries farther.');
+    hud.setMessage('Yellow sweeps hard: the run straightens and carries farther.');
+    announce('Yellow sweeps hard.');
     return;
   }
   if (name === 'end') {
     screen = SCREEN_ENDSCORE;
-    place('red', 758, 320, 1, makeTrail(NEAR_HOG_X, 328, 758, 320, 8));
-    place('red', 736, 340, -1, makeTrail(NEAR_HOG_X, 328, 736, 340, -7));
-    place('yellow', 780, 346, 1, makeTrail(NEAR_HOG_X, 328, 780, 346, 8));
-    place('yellow', 812, 312, -1, makeTrail(NEAR_HOG_X, 328, 812, 312, -8));
-    place('red', 796, 300, 1, makeTrail(NEAR_HOG_X, 328, 796, 300, 9));
-    place('yellow', 706, 356, -1, makeTrail(NEAR_HOG_X, 328, 706, 356, -6));
+    seedHistory({ red: 4, yellow: 2 });
     hud.scores.red = 4; hud.scores.yellow = 2; hud.end = 5; hud.hammer = 'yellow';
-    lastResult = { winner: 'red', points: 2, scores: { red: 4, yellow: 2 }, hammer: 'yellow', end: 5 };
-    announce('End 5 complete - Red scores 2. Hammer to Yellow.');
+    const r1 = place('red', 600, 322, 1, 290, 8);
+    const r2 = place('red', 580, 342, -1, 390, -7);
+    place('yellow', 622, 346, 1, 250, 8);
+    place('yellow', 646, 310, -1, 420, -8);
+    place('red', 636, 316, 1, 300, 9);
+    place('yellow', 556, 360, -1, 400, -6);
+    lastResult = { winner: 'red', points: 2, scores: { red: 4, yellow: 2 }, hammer: 'yellow', end: 5, scored: [r1, r2] };
+    hud.setMessage('End 5 complete - Red scores 2 (scoring stones numbered). Hammer to Yellow.');
+    announce('End 5 complete.');
     return;
   }
 }
@@ -336,6 +408,7 @@ window.__game = {
       scores: { red: hud.scores.red, yellow: hud.scores.yellow },
       stonesDelivered,
       alive: stones.filter((s) => s.alive).length,
+      inHouse: stones.filter((s) => s.alive && s.settled && Math.hypot(s.px - HOUSE_X, s.py - HOUSE_Y) <= HOUSE_RADIUS + s.radius).length,
     };
   },
   start() { if (screen === SCREEN_TITLE) startEnd(); },

@@ -1,21 +1,23 @@
-// Input: the player aims the delivery (left/right across the sheet, up/down for weight),
-// sets the handle (turn) and sweeps while the stone runs. Keyboard listeners sit on the
-// window so the game works without focusing the canvas; the mouse only nudges the aim
-// when it actually moves (no drift when idle), and holding it sweeps.
+// Input: the player aims across the sheet (which is vertical on screen: Up/Down or mouse
+// up/down), sets the weight (Left/Right), sets the handle (turn) with Z/X, delivers with
+// Enter and sweeps while the stone runs (Space or mouse hold). Keyboard listeners sit on
+// the window so the game works without focusing the canvas; the mouse only nudges the aim
+// when it actually moves (no drift when idle).
 
+import { CANVAS_H, CENTRE_Y, AIM_HALF } from './ice.js';
 import { MIN_SPEED, MAX_SHOT_SPEED } from './physics.js';
 
-const KEY_LEFT = 'ArrowLeft';
-const KEY_RIGHT = 'ArrowRight';
-const KEY_UP = 'ArrowUp';
-const KEY_DOWN = 'ArrowDown';
+const KEY_AIM_UP = 'ArrowUp';
+const KEY_AIM_DOWN = 'ArrowDown';
+const KEY_HEAVY = 'ArrowRight';
+const KEY_LIGHT = 'ArrowLeft';
 const KEY_TURN_LEFT = 'KeyZ';
 const KEY_TURN_RIGHT = 'KeyX';
 const KEY_SWEEP = 'Space';
 const KEY_CONFIRM = 'Enter';
 
-const AIM_STEP = 0.012;       // aim nudge per frame
-const POWER_STEP = 6;         // weight nudge per frame (px/s)
+const AIM_STEP = 0.012;     // aim nudge per frame (fraction of AIM_HALF)
+const POWER_STEP = 3;       // weight nudge per frame (px/s)
 const MOUSE_AIM_GAIN = 0.9;
 
 export function createInput(element) {
@@ -23,7 +25,7 @@ export function createInput(element) {
   const mouse = { x: 0.5, y: 0.5, down: false };
   let pointerDelta = 0;       // real pointer movement seen since last read
   let aimX = 0;               // across-sheet aim offset (-1 .. 1), 0 = centre line
-  let speed = 480;            // delivery weight, px/s
+  let speed = 370;            // delivery weight, px/s
   let handle = 1;             // -1 or +1 turn
   let sweeping = false;
   let deliverQueued = false;  // a discrete Enter press, latched so a quick tap is never missed
@@ -47,16 +49,20 @@ export function createInput(element) {
   window.addEventListener('blur', () => { keys.clear(); mouse.down = false; sweeping = false; });
 
   function readAim() {
-    if (keys.has(KEY_LEFT)) aimX = Math.max(-1, aimX - AIM_STEP);
-    if (keys.has(KEY_RIGHT)) aimX = Math.min(1, aimX + AIM_STEP);
-    if (keys.has(KEY_UP)) speed = Math.min(MAX_SHOT_SPEED, speed + POWER_STEP);
-    if (keys.has(KEY_DOWN)) speed = Math.max(MIN_SPEED, speed - POWER_STEP);
+    // Up/Down aim across the sheet (the across-sheet axis is vertical on screen).
+    if (keys.has(KEY_AIM_UP)) aimX = Math.max(-1, aimX - AIM_STEP);
+    if (keys.has(KEY_AIM_DOWN)) aimX = Math.min(1, aimX + AIM_STEP);
+    // Left/Right set the weight.
+    if (keys.has(KEY_HEAVY)) speed = Math.min(MAX_SHOT_SPEED, speed + POWER_STEP);
+    if (keys.has(KEY_LIGHT)) speed = Math.max(MIN_SPEED, speed - POWER_STEP);
     if (keys.has(KEY_TURN_LEFT)) handle = -1;
     if (keys.has(KEY_TURN_RIGHT)) handle = 1;
-    // Mouse aim nudges only while the pointer is genuinely moving.
+    // Mouse up/down aims across the sheet, only while the pointer is genuinely moving.
     if (pointerDelta > 0.002) {
-      const dx = mouse.x - 0.5;
-      aimX = Math.max(-1, Math.min(1, aimX + dx * MOUSE_AIM_GAIN * Math.min(0.2, pointerDelta * 8)));
+      const targetY = mouse.y * CANVAS_H;
+      const targetAim = Math.max(-1, Math.min(1, (targetY - CENTRE_Y) / AIM_HALF));
+      aimX += (targetAim - aimX) * MOUSE_AIM_GAIN * Math.min(0.5, pointerDelta * 8);
+      aimX = Math.max(-1, Math.min(1, aimX));
     }
     pointerDelta = 0;
     sweeping = keys.has(KEY_SWEEP) || mouse.down;

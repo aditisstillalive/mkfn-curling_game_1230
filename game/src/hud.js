@@ -3,7 +3,8 @@
 // is closest to the button - and it scores one point for each of its stones closer to the
 // button than the opponent's closest stone. Hammer (last-stone advantage) goes to the team
 // that did not score; if nobody scores the hammer stays. The team WITHOUT the hammer throws
-// first in the end, so the hammer team throws the last stone.
+// first in the end, so the hammer team throws the last stone. The HUD keeps an end-by-end
+// history for the scoreboard.
 
 import { HOUSE_X, HOUSE_Y, HOUSE_RADIUS, STONE_RADIUS } from './ice.js';
 
@@ -14,6 +15,7 @@ export function createHud() {
   let stonesThisEnd = [];
   let message = '';
   let lastResult = null;
+  let history = [];     // [{ end, red, yellow }] per completed end
 
   function distToButton(s) {
     return Math.sqrt((s.px - HOUSE_X) ** 2 + (s.py - HOUSE_Y) ** 2);
@@ -35,13 +37,13 @@ export function createHud() {
     return { stone: best, dist: bestDist };
   }
 
-  function countCloser(team, bound) {
-    let n = 0;
+  function scoringStones(team, bound) {
+    const out = [];
     for (const s of stonesThisEnd) {
       if (s.team !== team || !s.alive || !s.settled || !inHouse(s)) continue;
-      if (distToButton(s) < bound) n += 1;
+      if (distToButton(s) < bound) out.push(s);
     }
-    return n;
+    return out;
   }
 
   /** Call when every stone of the end has settled. Returns the scoring summary. */
@@ -49,15 +51,16 @@ export function createHud() {
     const redClose = closest('red');
     const yellowClose = closest('yellow');
     let winner = null;
-    let points = 0;
+    let scored = [];
     if (redClose.stone && yellowClose.stone) {
-      if (redClose.dist < yellowClose.dist) { winner = 'red'; points = countCloser('red', yellowClose.dist); }
-      else if (yellowClose.dist < redClose.dist) { winner = 'yellow'; points = countCloser('yellow', redClose.dist); }
+      if (redClose.dist < yellowClose.dist) { winner = 'red'; scored = scoringStones('red', yellowClose.dist); }
+      else if (yellowClose.dist < redClose.dist) { winner = 'yellow'; scored = scoringStones('yellow', redClose.dist); }
     } else if (redClose.stone) {
-      winner = 'red'; points = countCloser('red', Infinity);
+      winner = 'red'; scored = scoringStones('red', Infinity);
     } else if (yellowClose.stone) {
-      winner = 'yellow'; points = countCloser('yellow', Infinity);
+      winner = 'yellow'; scored = scoringStones('yellow', Infinity);
     }
+    const points = scored.length;
 
     if (winner) {
       scores[winner] += points;
@@ -66,7 +69,8 @@ export function createHud() {
     } else {
       message = `Blank end - hammer stays with ${hammer}.`;
     }
-    lastResult = { winner, points, scores: { ...scores }, hammer, end };
+    history.push({ end, red: winner === 'red' ? points : 0, yellow: winner === 'yellow' ? points : 0 });
+    lastResult = { winner, points, scores: { ...scores }, hammer, end, scored };
     end += 1;
     stonesThisEnd = [];
     return lastResult;
@@ -80,6 +84,23 @@ export function createHud() {
     return index % 2 === 0 ? other : hammer;
   }
 
+  function reset() {
+    end = 1;
+    hammer = 'red';
+    scores.red = 0;
+    scores.yellow = 0;
+    stonesThisEnd = [];
+    message = '';
+    lastResult = null;
+    history = [];
+  }
+
+  function startEnd() {
+    stonesThisEnd = [];
+    message = '';
+    lastResult = null;
+  }
+
   return {
     get end() { return end; },
     set end(v) { end = v; },
@@ -88,10 +109,13 @@ export function createHud() {
     get scores() { return scores; },
     get message() { return message; },
     get lastResult() { return lastResult; },
+    get history() { return history; },
     teamFor,
     registerStone,
     scoreEnd,
     inHouse,
+    reset,
+    startEnd,
     setMessage(m) { message = m; },
   };
 }

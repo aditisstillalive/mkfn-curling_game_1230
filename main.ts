@@ -26,7 +26,12 @@ const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+// Ship exactly the four chosen screenshots (first by name is the cover).
+const SHOT_FILES = ['1-play-v2.png', '2-sweep-v2.png', '3-end-v2.png', '4-plan-v2.png'];
+for (const name of SHOT_FILES) {
+  const src = join(here, 'screenshots', name);
+  if (existsSync(src)) cpSync(src, join(out, 'screenshots', name));
+}
 
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
 // scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
